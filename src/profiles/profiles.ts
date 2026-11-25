@@ -71,7 +71,7 @@ export function readProfiles(file = profilesFile()): ProfilesFile {
         throw new ForgeError(
             0,
             'profiles_unreadable',
-            `${file} was written by a newer rpforge (format ${v.format}): update rpforge (npm i -g rpforge).`
+            `${file} was written by a newer rpforge (format ${v.format}): update rpforge (npm i -g @quixomatic/rpf).`
         );
     return {
         format: PROFILES_FORMAT,

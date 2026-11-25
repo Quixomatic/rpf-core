@@ -48,7 +48,7 @@ rpforge doctor
 (`author` writes component code, `design` writes portals, pages and themes), and compatibility:
 
 - **Forge API level.** The instance reports a level and rpforge speaks a range. Below the range: React Portal on the
-  instance needs an update. Above it: update rpforge (`npm i -g rpforge`).
+  instance needs an update. Above it: update rpforge (`npm i -g @quixomatic/rpf`).
 - **Global Helpers** (a small global-scope companion app): 1.3.0+ to write into an application and update set, 1.6.0+
   for images, **1.7.0+ to create a new update set** (`init --new-update-set`).
 

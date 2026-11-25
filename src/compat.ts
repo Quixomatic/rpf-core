@@ -38,7 +38,7 @@ export function checkForgeApi(status: any, range: { min: number; max: number } =
         return {
             level,
             state: 'too-new',
-            message: `The instance's Forge API is level ${level}; this client knows up to ${range.max}: update the client (npm i -g rpforge).`,
+            message: `The instance's Forge API is level ${level}; this client knows up to ${range.max}: update the client (npm i -g @quixomatic/rpf).`,
         };
     return { level, state: 'ok', message: `Forge API level ${level} (this client: ${range.min}–${range.max})` };
 }

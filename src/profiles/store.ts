@@ -202,7 +202,7 @@ export class CredentialStore {
             throw storeError(`${this.file} is not a credentials file rpforge can read. Nothing was changed.`);
         if (env.format > STORE_FORMAT)
             throw storeError(
-                `${this.file} was written by a newer rpforge (format ${env.format}; this one reads up to ${STORE_FORMAT}): update rpforge (npm i -g rpforge).`
+                `${this.file} was written by a newer rpforge (format ${env.format}; this one reads up to ${STORE_FORMAT}): update rpforge (npm i -g @quixomatic/rpf).`
             );
         const key = this.keys.get();
         if (!key)

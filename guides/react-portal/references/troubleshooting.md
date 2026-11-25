@@ -21,7 +21,7 @@ themselves.
 | `forge_mcp_disabled` | The Forge kill switch is off (`x_312987_portal.forge.mcp.enabled`). It covers the CLI and the MCP alike. Stop and tell the user; only an admin turns it on. Don't work around it |
 | `forge_api_missing` | React Portal isn't installed, or too old to have the Forge API |
 | `forge_route_missing`, or doctor's Forge API level too old | The instance's React Portal is older than this rpforge: update React Portal on the instance |
-| Forge API level too new | Update rpforge: `npm i -g rpforge` |
+| Forge API level too new | Update rpforge: `npm i -g @quixomatic/rpf` |
 | Global Helpers missing or old | 1.3.0+ for writes into an app and update set, 1.6.0+ for images, 1.7.0+ for `init --new-update-set`. An admin installs or upgrades the Global Helpers app |
 
 ## Workspaces
