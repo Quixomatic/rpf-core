@@ -98,7 +98,7 @@ export async function samePrettier(path: string, a: string, b: string): Promise<
     }
 }
 
-/** Every file under dir (relative, forward slashes), skipping .forge/ and node_modules. */
+/** Every file under dir (relative, forward slashes), skipping .forge/, node_modules, .git and .claude (agent skills). */
 export function listFiles(dir: string): string[] {
     const out: string[] = [];
     if (!existsSync(dir)) return out;
@@ -106,7 +106,7 @@ export function listFiles(dir: string): string[] {
         for (const name of readdirSync(d).sort()) {
             const full = join(d, name);
             if (statSync(full).isDirectory()) {
-                if (name === FORGE_DIR || name === 'node_modules' || name === '.git') continue;
+                if (name === FORGE_DIR || name === 'node_modules' || name === '.git' || name === '.claude') continue;
                 walk(full);
             } else out.push(relative(dir, full).split(sep).join('/'));
         }
