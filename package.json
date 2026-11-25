@@ -14,10 +14,12 @@
     },
     "scripts": {
         "typecheck": "bunx tsc --noEmit",
-        "test": "bun run test/profiles.ts"
+        "test": "bun run test/profiles.ts",
+        "test:color": "bun run test/color.ts"
     },
     "dependencies": {
         "@napi-rs/keyring": "2.1.2",
+        "culori": "4.0.2",
         "prettier": "3.6.1",
         "undici": "8.13.1"
     },

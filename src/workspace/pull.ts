@@ -64,8 +64,15 @@ function pickUpdateSet(snap: Snapshot, wanted: string): { id: string; name: stri
             );
         return hit[0];
     }
-    throw new Error(
-        `Which update set should pushes of ${snap.portal.slug} write into? Pass updateSet: one of the in-progress sets of ${snap.portal.app.scope}: ${sets.map((s) => `"${s.name}"`).join(', ') || 'none (create one first)'}`
+    // details.updateSets lets a front end ask (rpforge pull prompts for one); the message is the same for all.
+    throw Object.assign(
+        new Error(
+            `Which update set should pushes of ${snap.portal.slug} write into? Pass updateSet: one of the in-progress sets of ${snap.portal.app.scope}: ${sets.map((s) => `"${s.name}"`).join(', ') || 'none (create one first)'}`
+        ),
+        {
+            code: 'update_set_required',
+            details: { app: snap.portal.app.scope, updateSets: sets.map((s) => ({ id: s.id, name: s.name })) },
+        }
     );
 }
 
