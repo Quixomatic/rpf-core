@@ -1,0 +1,157 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
+
+/**
+ * A workspace folder on disk: where named workspaces live, Prettier, reading and writing file trees. Text files
+ * only; images are written as bytes by pull.ts.
+ *
+ * Where things are is configured by the front end (configureWorkspace): forge-mcp points at the React Portal repo
+ * (apps/<name>, the repo's .prettierrc.json, its TypeScript and the host's types); rpforge works from the current
+ * folder or --dir. Unconfigured, a bare workspace name is a folder under the current directory.
+ */
+
+export interface WorkspaceRoots {
+    /** The repository the workspaces live in ('' = none): labels in messages are relative to it. */
+    repo: string;
+    /** Where a bare workspace name points (apps/ in the React Portal repo; '' = the current directory). */
+    apps: string;
+    /** A file path whose nearest Prettier config is used ('' = React Portal's style, built in). */
+    prettierConfigFrom: string;
+    /** TypeScript's lib/tsc.js for `check --tsc` ('' = resolve the `typescript` package, if installed). */
+    tsc: string;
+    /** A folder of .d.ts files (the host runtime and kit types) for `check --tsc` ('' = none). */
+    hostTypes: string;
+    /** A node_modules folder whose @types (React) `check --tsc` uses ('' = none). */
+    typesFrom: string;
+}
+
+export const roots: WorkspaceRoots = {
+    repo: '',
+    apps: '',
+    prettierConfigFrom: '',
+    tsc: '',
+    hostTypes: '',
+    typesFrom: '',
+};
+
+export function configureWorkspace(o: Partial<WorkspaceRoots>): void {
+    Object.assign(roots, o);
+    prettierConfig = null;
+}
+
+export const MANIFEST = 'forge.workspace.json';
+export const FORGE_DIR = '.forge';
+
+/** Never part of the workspace's own files. */
+export const LOCAL_ONLY = new Set(['README.md', MANIFEST]);
+
+/**
+ * React Portal's code style (the repo's .prettierrc.json): semicolons, single quotes, 4 spaces, 120 columns, es5
+ * trailing commas, LF. Generated portal.mjs bytes and the workspace hashes depend on it, and on the exact Prettier
+ * version (3.6.1, pinned).
+ */
+export const REACT_PORTAL_STYLE = {
+    semi: true,
+    singleQuote: true,
+    jsxSingleQuote: false,
+    useTabs: false,
+    tabWidth: 4,
+    printWidth: 120,
+    trailingComma: 'es5',
+    bracketSpacing: true,
+    bracketSameLine: false,
+    arrowParens: 'always',
+    quoteProps: 'as-needed',
+    endOfLine: 'lf',
+};
+
+let prettierMod: any = null;
+let prettierConfig: any = null;
+
+async function prettier(): Promise<any> {
+    if (!prettierMod) prettierMod = await import('prettier');
+    if (!prettierConfig)
+        prettierConfig = roots.prettierConfigFrom
+            ? (await prettierMod.resolveConfig(roots.prettierConfigFrom)) || {}
+            : { ...REACT_PORTAL_STYLE };
+    return prettierMod;
+}
+
+/** The Prettier version in use (doctor). */
+export async function prettierVersion(): Promise<string> {
+    return (await prettier()).version;
+}
+
+/** Format one generated file the way `npm run format` would (by its extension). */
+export async function formatFile(path: string, content: string): Promise<string> {
+    const p = await prettier();
+    return p.format(content, { ...prettierConfig, filepath: join(roots.apps || process.cwd(), path) });
+}
+
+/** True when a and b are the same after the repo's Prettier (false when Prettier can't parse either). */
+export async function samePrettier(path: string, a: string, b: string): Promise<boolean> {
+    try {
+        return (await formatFile(path, a)) === (await formatFile(path, b));
+    } catch {
+        return false;
+    }
+}
+
+/** Every file under dir (relative, forward slashes), skipping .forge/ and node_modules. */
+export function listFiles(dir: string): string[] {
+    const out: string[] = [];
+    if (!existsSync(dir)) return out;
+    const walk = (d: string) => {
+        for (const name of readdirSync(d).sort()) {
+            const full = join(d, name);
+            if (statSync(full).isDirectory()) {
+                if (name === FORGE_DIR || name === 'node_modules' || name === '.git') continue;
+                walk(full);
+            } else out.push(relative(dir, full).split(sep).join('/'));
+        }
+    };
+    walk(dir);
+    return out;
+}
+
+export function writeText(dir: string, rel: string, content: string): void {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content, 'utf8');
+}
+
+export function writeBytes(dir: string, rel: string, content: Uint8Array): void {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+}
+
+export function readText(dir: string, rel: string): string | null {
+    const full = join(dir, rel);
+    return existsSync(full) ? readFileSync(full, 'utf8') : null;
+}
+
+/** .forge/ ignores itself, so it stays out of git wherever the workspace lives. */
+export function ensureForgeDir(dir: string): string {
+    const f = join(dir, FORGE_DIR);
+    mkdirSync(f, { recursive: true });
+    if (!existsSync(join(f, '.gitignore'))) writeFileSync(join(f, '.gitignore'), '*\n', 'utf8');
+    return f;
+}
+
+/**
+ * Load a portal.mjs as data, always the current content. Not through import(): Bun caches modules by path
+ * (a query string cache buster is ignored) and data: URLs by a prefix of the URL, so an edited file came back
+ * stale. portal.mjs is pure data (one `export default`, no imports), so its expression is evaluated directly.
+ */
+export async function importPortal(file: string): Promise<any> {
+    return importPortalSource(readFileSync(file));
+}
+
+export async function importPortalSource(source: Uint8Array): Promise<any> {
+    const text = Buffer.from(source).toString('utf8');
+    if (/^\s*import\s/m.test(text)) throw new Error('portal.mjs must be plain data: it may not import anything');
+    const body = text.replace(/^\s*export\s+default\s+/m, 'return ');
+    if (body === text) throw new Error('portal.mjs has no `export default`');
+    return new Function(body)();
+}

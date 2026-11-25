@@ -1,0 +1,29 @@
+{
+    "name": "@x-312987/forge-core",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Shared core of the Forge MCP and the rpforge CLI: profiles and credentials, sign-in providers, the Forge API client and the local workspace engine. Never published on its own; rpforge bundles it.",
+    "type": "module",
+    "license": "MIT",
+    "engines": {
+        "node": ">=24"
+    },
+    "exports": {
+        ".": "./src/index.ts",
+        "./*": "./src/*"
+    },
+    "scripts": {
+        "typecheck": "bunx tsc --noEmit",
+        "test": "bun run test/profiles.ts"
+    },
+    "dependencies": {
+        "@napi-rs/keyring": "2.1.2",
+        "prettier": "3.6.1",
+        "undici": "8.13.1"
+    },
+    "devDependencies": {
+        "@types/bun": "latest",
+        "@types/node": "24.x",
+        "typescript": "5.5.4"
+    }
+}
