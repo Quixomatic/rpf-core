@@ -690,6 +690,41 @@ const size = (f: Record<string, string>) => Object.values(f).reduce((n, v) => n 
 
 /* ---------------- Chunks ---------------- */
 
+const LOCAL_IMPORT =
+    /^\s*import\s+(?!type\s)[^'"]*['"](?:components|utilities):([a-z][a-z0-9-]*\/[a-z][a-z0-9-]*)['"]/gm;
+
+/**
+ * Component groups in compile order: a component the push also writes and that another one imports compiles
+ * first (the instance compiles each chunk's components in order, and an import of a component that has no
+ * successful build yet, or doesn't exist yet, fails). Alphabetical where the imports don't decide; a cycle keeps
+ * alphabetical order for its members.
+ */
+export function compileOrder<T extends { uid: string }>(a: { dir: string }, groups: T[]): T[] {
+    const byUid = new Map(groups.map((g) => [g.uid, g]));
+    const deps = new Map<string, string[]>();
+    for (const g of groups) {
+        const prefix = componentDir(g.uid);
+        const found = new Set<string>();
+        for (const p of listFiles(join(a.dir, prefix))) {
+            if (!/\.(tsx?|jsx?)$/.test(p)) continue;
+            const text = readFileSync(join(a.dir, prefix, p), 'utf8');
+            for (const m of text.matchAll(LOCAL_IMPORT)) if (m[1] !== g.uid && byUid.has(m[1])) found.add(m[1]);
+        }
+        deps.set(g.uid, [...found].sort());
+    }
+    const out: T[] = [];
+    const state = new Map<string, 'visiting' | 'done'>();
+    const visit = (uid: string) => {
+        if (state.get(uid)) return;
+        state.set(uid, 'visiting');
+        for (const d of deps.get(uid) || []) if (!state.get(d)) visit(d);
+        state.set(uid, 'done');
+        out.push(byUid.get(uid)!);
+    };
+    for (const uid of [...byUid.keys()].sort()) visit(uid);
+    return out;
+}
+
 function chunks(a: Analysis, b: Build, args: PushArgs, pending: Pending | null): ChunkBody[] {
     const budget = (args.chunkKb || DEFAULT_CHUNK_KB) * 1024;
     const maxComps = args.chunkComponents || DEFAULT_CHUNK_COMPONENTS;
@@ -710,7 +745,7 @@ function chunks(a: Analysis, b: Build, args: PushArgs, pending: Pending | null):
         finalize: null,
         pending: [],
     });
-    const groups = [...b.groups.values()].sort((x, y) => x.uid.localeCompare(y.uid));
+    const groups = compileOrder(a, [...b.groups.values()]);
     const out: ChunkBody[] = [];
     let cur = empty();
     let curBytes = 0;
