@@ -7,13 +7,18 @@ export { ForgeError };
 
 /**
  * Thin client for the instance's Forge API (/api/x_312987_portal/rp_forge). Every request carries
- * X-RP-Client: forge-mcp, so the instance can switch the whole external channel off
- * (x_312987_portal.forge.mcp.enabled); rpforge sends the same value, so one kill switch covers both, and adds
- * X-RP-Client-Version to tell them apart. Calls run as the user the configured sign-in resolves to (FORGE_AUTH,
+ * X-RP-Client (forge-mcp, or rpforge from the CLI, plus X-RP-Client-Version when set), and the instance's one kill
+ * switch (x_312987_portal.forge.mcp.enabled) covers every rp_forge route and both clients' Studio API calls. Calls run as the user the configured sign-in resolves to (FORGE_AUTH,
  * auth.ts): their Studio roles apply. The MCP tools and the workspace engine both go through this client.
  */
 
 export const API_BASE = '/api/x_312987_portal/rp_forge';
+
+/** The X-RP-Client value: rpforge for the CLI (an rpforge/… clientVersion), else forge-mcp. */
+export function clientName(config: Config): 'forge-mcp' | 'rpforge' {
+    if (config.clientName) return config.clientName;
+    return /^rpforge\//.test(config.clientVersion || '') ? 'rpforge' : 'forge-mcp';
+}
 
 /** A 401, or a redirect to a login page (session / certificate sign-in that didn't take). */
 function unauthenticated(res: Response): boolean {
@@ -53,7 +58,7 @@ export class ForgeClient {
         const attempt = async (): Promise<Response> => {
             const h: Record<string, string> = { Accept: 'application/json', ...(await this.auth.headers()) };
             if (init.forge !== false) {
-                h['X-RP-Client'] = 'forge-mcp';
+                h['X-RP-Client'] = clientName(this.config);
                 if (this.config.clientVersion) h['X-RP-Client-Version'] = this.config.clientVersion;
             }
             if (init.json) h['Content-Type'] = 'application/json';

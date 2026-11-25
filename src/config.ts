@@ -106,6 +106,11 @@ export interface Config {
     loginCommand?: string;
     /** Sent as X-RP-Client-Version on Forge calls when set (e.g. "rpforge/0.1.0"); forge-mcp sends none. */
     clientVersion?: string;
+    /**
+     * Sent as X-RP-Client: forge-mcp (the default) or rpforge (derived from an rpforge/… clientVersion). The instance
+     * applies the Forge kill switch to both.
+     */
+    clientName?: 'forge-mcp' | 'rpforge';
 }
 
 /** forge-mcp's sign-in command, the default in messages. */
