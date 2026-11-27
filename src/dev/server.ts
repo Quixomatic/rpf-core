@@ -13,6 +13,7 @@ import { mintSession, type DevSession } from './session.ts';
 import { frameworkInput, portalInput, Sheet } from './tailwind.ts';
 import { cssVarsOf, readStructure, workspaceComponents, type Structure, type WorkspaceComponent } from './structure.ts';
 import { forgeFetch } from '../transport.ts';
+import { Staging, type StageError } from './staging.ts';
 
 /**
  * `rpf dev`'s local server (.plans/rpf-dev-and-forge.md §3, §6, §9): serves the clean-room dev host, the
@@ -137,6 +138,15 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
 
     let structure: Structure = await readStructure(o.dir, ids);
     let wsComponents: Map<string, WorkspaceComponent> = workspaceComponents(o.dir);
+    // Server scripts that aren't on the instance (changed or new) run staged (D5, §8).
+    const staging = new Staging({
+        client: o.client,
+        app: inst && inst.app && inst.app.id ? { id: inst.app.id, scope: inst.app.scope } : null,
+        workspace: () => wsComponents,
+        library,
+        log: o.log,
+        onProblems: () => emit({ type: 'problems', problems: problems() }),
+    });
     o.log(`structure: ${structure.pages.length} pages, ${structure.components.size} components named`);
 
     const session: DevSession = await mintSession(o.config, o.client.auth, structure.slug);
@@ -371,6 +381,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             out.push({ level: 'error', component: uid, message: `Not available: ${why}` });
         if (session.mode === 'header')
             out.push({ level: 'warning', message: 'Record watch is off: this sign-in kind has no UI session' });
+        for (const p of staging.problems()) out.push(p);
         return out;
     }
 
@@ -468,12 +479,14 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
     async function applyChanges(files: string[]): Promise<void> {
         const t = Date.now();
         const uids = new Set<string>();
+        const serverUids = new Set<string>();
         let structureChanged = false;
         let themeChanged = false;
         for (const f of files) {
             const m = /^components\/@([^/]+)\/([^/]+)\/(.+)$/.exec(f);
             if (m) {
-                // server.js runs on the instance (or through staging, D5): no client rebuild.
+                // server.js runs on the instance, or staged when it differs (D5): no client rebuild, a re-stage.
+                if (m[3] === 'server.js') serverUids.add(`${m[1]}/${m[2]}`);
                 if (/(^|\/)server\.js$|\.server\.(js|ts)$/.test(m[3])) continue;
                 uids.add(`${m[1]}/${m[2]}`);
             } else if (f === 'portal.mjs') structureChanged = true;
@@ -498,6 +511,12 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             await compileClosure(uids);
         }
         if (themeChanged) theme = await readTheme();
+        const restaged: string[] = [];
+        if (serverUids.size) {
+            wsComponents = workspaceComponents(o.dir);
+            for (const uid of serverUids) if (await staging.saved(uid)) restaged.push(uid);
+            for (const uid of restaged) uids.add(uid);
+        }
         if (!uids.size && !structureChanged && !themeChanged) return;
         await feedSheet();
         gen++;
@@ -593,26 +612,102 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         res.end(buf);
     }
 
-    /** /__rpf/server/*: on-load and action calls, routed to the real runtime routes or refused (staging is D5). */
+    /** Route params of a portal-relative page path against the local routes (the most specific wins). */
+    function routeParamsOf(page: string): Record<string, string> {
+        const target = page === '' ? structure.home : page;
+        let best: { score: number; params: Record<string, string> } | null = null;
+        for (const p of structure.pages) {
+            const m = matchRoute(p.route, String(target || ''));
+            if (m && (!best || m.score > best.score)) best = m;
+        }
+        return best ? best.params : {};
+    }
+
+    /** What the dev host says an instance runs: { id, uid, options } (sent only to rpf, never upstream). */
+    type Meta = { id?: string; uid?: string; options?: Record<string, unknown> };
+
+    /** A ForgeError (or anything thrown) as an instance-shaped error. */
+    const errorOf = (e: any): StageError => ({
+        status: (e && e.status) || 502,
+        code: (e && e.code) || 'rpf_dev',
+        message: String((e && e.message) || e),
+        details: e && e.details,
+    });
+
+    /**
+     * Should this instance run staged? Its placement isn't on the instance (local id), or its component's
+     * server.js differs from the instance's / has no record there.
+     */
+    async function stagedFor(rootId: string, uid: string): Promise<boolean> {
+        if (!uid) return false;
+        if (!rootId || rootId.startsWith('local:')) return true;
+        return staging.changed(uid);
+    }
+
+    /** The components a request's embed path names (outermost first), as uids. */
+    const pathOf = (i: any): string[] =>
+        Array.isArray(i && i.path) ? i.path.map((u: unknown) => String(u).replace(/^components:/, '')) : [];
+
+    /**
+     * Staged initialize for some instances: one stage per component, then one rp_forge/dev/initialize batch.
+     * @returns instance id → InstanceResult-shaped answer
+     */
+    async function stagedInitialize(
+        entries: { id: string; uid: string; options: Record<string, unknown>; embed?: any }[],
+        body: any
+    ): Promise<Record<string, unknown>> {
+        const out: Record<string, unknown> = {};
+        const runs: Record<string, unknown>[] = [];
+        for (const e of entries) {
+            const s = await staging.stage(e.uid);
+            if (!s.ok) {
+                out[e.id] = { ok: false, error: s.error };
+                continue;
+            }
+            const run: Record<string, unknown> = { id: e.id, stageId: s.stageId, options: e.options };
+            if (e.embed) run.embed = e.embed;
+            runs.push(run);
+        }
+        if (!runs.length) return out;
+        try {
+            const r: any = await o.client.post('/dev/initialize', {
+                portal: structure.slug,
+                page: body.page,
+                params: routeParamsOf(String(body.page || '')),
+                context: body.context,
+                instances: runs,
+            });
+            Object.assign(out, (r && r.instances) || {});
+        } catch (e: any) {
+            for (const run of runs) out[String(run.id)] = { ok: false, error: errorOf(e) };
+        }
+        return out;
+    }
+
+    /** /__rpf/server/*: on-load and action calls, routed to the real runtime routes or to staged runs (D5). */
     async function serverCall(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
         const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
         const json = (status: number, v: unknown) => send(res, status, JSON.stringify(v), MIME['.json']);
-        const local = (id: string) => !id || id.startsWith('local:');
-        const noServer = (id: string) => ({
-            ok: false,
-            error: {
-                status: 409,
-                code: 'dev_no_server',
-                message: `The server script of ${id.replace(/^local:/, '')} isn't on the instance yet (server script preview comes with staging)`,
-            },
-        });
+        const metaOf = (id: string): Meta => (body.meta && typeof body.meta === 'object' ? body.meta[id] || {} : {});
         if (path === '/__rpf/server/initialize') {
-            const real = (body.instances || []).filter((i: any) => !local(typeof i === 'string' ? i : i.placement));
-            const out: Record<string, unknown> = {};
+            const real: any[] = [];
+            const staged: { id: string; uid: string; options: Record<string, unknown>; embed?: any }[] = [];
             for (const i of body.instances || []) {
-                const id = typeof i === 'string' ? i : i.id;
-                if (local(typeof i === 'string' ? i : i.placement)) out[id] = noServer(id);
+                const isEmbed = typeof i !== 'string';
+                const id = isEmbed ? String(i.id) : String(i);
+                const rootId = isEmbed ? String(i.placement || '') : id;
+                const m = metaOf(id);
+                const uid = String(m.uid || (isEmbed ? pathOf(i).slice(-1)[0] || '' : ''));
+                if (await stagedFor(rootId, uid))
+                    staged.push({
+                        id,
+                        uid,
+                        options: m.options || (isEmbed && i.options) || {},
+                        embed: isEmbed ? { root: rootId, path: pathOf(i), keys: i.keys || [] } : undefined,
+                    });
+                else real.push(i);
             }
+            const out: Record<string, unknown> = {};
             if (real.length) {
                 const tUp = Date.now();
                 const up = await upstream('/api/x_312987_portal/rp/instances/initialize', {
@@ -642,19 +737,73 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                         };
                     }
                 else Object.assign(out, data.instances || {});
+                // An embed the deployed parent build doesn't import is a 404 on the instance: a new import in a
+                // workspace component. Its server side runs staged instead (the leaf's own script).
+                for (const i of real) {
+                    if (typeof i === 'string') continue;
+                    const r: any = out[i.id];
+                    if (!r || r.ok || !r.error || r.error.status !== 404) continue;
+                    const m = metaOf(String(i.id));
+                    const uid = String(m.uid || pathOf(i).slice(-1)[0] || '');
+                    if (!uid) continue;
+                    staged.push({
+                        id: String(i.id),
+                        uid,
+                        options: m.options || i.options || {},
+                        embed: { root: String(i.placement || ''), path: pathOf(i), keys: i.keys || [] },
+                    });
+                }
             }
+            if (staged.length) Object.assign(out, await stagedInitialize(staged, body));
             return json(200, { instances: out });
         }
         const m = /^\/__rpf\/server\/execute\/(.+)$/.exec(path);
         if (m) {
-            const id = decodeURIComponent(m[1]);
-            if (local(id)) return json(409, { error: noServer(id).error });
-            const up = await upstream(`/api/x_312987_portal/rp/instances/${encodeURIComponent(id)}/execute`, {
+            const target = decodeURIComponent(m[1]);
+            const meta: Meta = body.meta && typeof body.meta === 'object' ? body.meta : {};
+            const uid = String(meta.uid || (body.embed ? pathOf(body.embed).slice(-1)[0] || '' : ''));
+            const forward = { ...body, portal: structure.slug };
+            delete forward.meta;
+            /** One staged run of this call (stage, then rp_forge/dev/execute), answered in the real route's envelope. */
+            const runStaged = async () => {
+                const s = await staging.stage(uid);
+                if (!s.ok) return json(s.error.status, { result: { error: s.error, meta: {} } });
+                try {
+                    const r: any = await o.client.post('/dev/execute', {
+                        stageId: s.stageId,
+                        portal: structure.slug,
+                        page: body.page,
+                        params: routeParamsOf(String(body.page || '')),
+                        action: body.action,
+                        input: body.input,
+                        context: body.context,
+                        options: meta.options || (body.embed && body.embed.options) || {},
+                        instanceId: meta.id || target,
+                        embed: body.embed
+                            ? { root: target, path: pathOf(body.embed), keys: body.embed.keys || [] }
+                            : undefined,
+                    });
+                    return json(200, {
+                        result: {
+                            data: r.data,
+                            options: r.options,
+                            meta: { messages: r.messages, deps: r.deps, cache: r.cache, staged: r.stageId },
+                        },
+                    });
+                } catch (e: any) {
+                    const err = errorOf(e);
+                    return json(err.status, { result: { error: err, meta: {} } });
+                }
+            };
+            if (await stagedFor(target, uid)) return runStaged();
+            const up = await upstream(`/api/x_312987_portal/rp/instances/${encodeURIComponent(target)}/execute`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-                body: JSON.stringify({ ...body, portal: structure.slug }),
+                body: JSON.stringify(forward),
             });
             const text = await up.text();
+            // An embed the deployed parent doesn't import (404): run the leaf staged, as initialize does.
+            if (up.status === 404 && body.embed && uid) return runStaged();
             return send(res, up.status, text, MIME['.json']);
         }
         return json(404, { error: { status: 404, code: 'not_found', message: path } });
@@ -770,6 +919,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             if (path.startsWith('/__rpf/server/')) return await serverCall(req, res, path);
             if (path === '/__rpf/lib/refresh' && req.method === 'POST') {
                 library.reset();
+                staging.reset();
                 await compileClosure(structure.components, true);
                 await feedSheet();
                 gen++;
@@ -810,6 +960,17 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
 
     const url = `http://127.0.0.1:${port}`;
     o.log(`ready in ${Date.now() - t0} ms`);
+    // In the background: which workspace server scripts differ from the instance, and whether staging is available.
+    void staging
+        .preflight()
+        .then(async (list) => {
+            if (!list.length) return;
+            const a = await staging.availability();
+            o.log(
+                `server.js not on the instance: ${list.join(', ')} (${a.available ? 'run staged' : 'staging unavailable: ' + (a.message || a.code)})`
+            );
+        })
+        .catch((e) => o.log(`staging preflight failed: ${e && e.message}`));
     return {
         url,
         enterUrl: `${url}/__rpf/enter?k=${secret}`,
@@ -866,4 +1027,32 @@ async function userFromTable(get: (path: string) => Promise<any>, userName: stri
         language: u.preferred_language || 'en',
         isImpersonating: false,
     };
+}
+
+/**
+ * One route pattern against a portal-relative path (the dev host's own matcher, runtime/host.ts): a score (static
+ * 100, param 10, splat 1) and the params, or null.
+ * @param pattern the page route ('opportunity/:id')
+ * @param path the path ('opportunity/abc')
+ */
+function matchRoute(pattern: string, path: string): { score: number; params: Record<string, string> } | null {
+    if (pattern === '') return path === '' ? { score: 1000, params: {} } : null;
+    const ps = pattern.split('/');
+    const segs = path === '' ? [] : path.split('/');
+    const params: Record<string, string> = {};
+    let score = 0;
+    for (let i = 0; i < ps.length; i++) {
+        const p = ps[i];
+        if (p === '*') {
+            params['*'] = segs.slice(i).join('/');
+            return { score: score + 1, params };
+        }
+        if (i >= segs.length) return null;
+        if (p.startsWith(':')) {
+            params[p.slice(1)] = segs[i];
+            score += 10;
+        } else if (p === segs[i]) score += 100;
+        else return null;
+    }
+    return segs.length === ps.length ? { score, params } : null;
 }
