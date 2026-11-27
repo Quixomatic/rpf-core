@@ -20,6 +20,7 @@ import { applyOps, type Op } from './resolve.ts';
 import { diffData } from './compare.ts';
 import { unifiedDiff } from './diff.ts';
 import { ownFields, type Unit } from './units.ts';
+import { RECORD_IMPORT_STATEMENT_SOURCE } from '../create/component-id.ts';
 import {
     componentRecord,
     CONTENT_TYPES,
@@ -223,6 +224,7 @@ const KIND_ORDER = [
     'viewRule',
     'recordField',
     'formatter',
+    'cellRenderer',
 ];
 
 function depth(units: Map<string, Unit>, key: string): number {
@@ -690,8 +692,8 @@ const size = (f: Record<string, string>) => Object.values(f).reduce((n, v) => n 
 
 /* ---------------- Chunks ---------------- */
 
-const LOCAL_IMPORT =
-    /^\s*import\s+(?!type\s)[^'"]*['"](?:components|utilities):([a-z][a-z0-9-]*\/[a-z][a-z0-9-]*)['"]/gm;
+/** Value imports of component records (the shared id rules: namespaces may hold underscores). */
+const LOCAL_IMPORT = new RegExp(RECORD_IMPORT_STATEMENT_SOURCE, 'gm');
 
 /**
  * Component groups in compile order: a component the push also writes and that another one imports compiles
@@ -708,7 +710,10 @@ export function compileOrder<T extends { uid: string }>(a: { dir: string }, grou
         for (const p of listFiles(join(a.dir, prefix))) {
             if (!/\.(tsx?|jsx?)$/.test(p)) continue;
             const text = readFileSync(join(a.dir, prefix, p), 'utf8');
-            for (const m of text.matchAll(LOCAL_IMPORT)) if (m[1] !== g.uid && byUid.has(m[1])) found.add(m[1]);
+            for (const m of text.matchAll(LOCAL_IMPORT)) {
+                const uid = `${m[1]}/${m[2]}`;
+                if (uid !== g.uid && byUid.has(uid)) found.add(uid);
+            }
         }
         deps.set(g.uid, [...found].sort());
     }

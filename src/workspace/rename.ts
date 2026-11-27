@@ -5,6 +5,7 @@ import { readManifest, writeManifest, type InstanceState, type Rename } from './
 import type { Snapshot } from './snapshot.ts';
 import { componentDir, workspaceDir } from './status.ts';
 import { decompose, headerOf, writePortal, type Unit } from './units.ts';
+import { COMPONENT_ID_RE } from '../create/component-id.ts';
 
 /**
  * workspace_rename (.plans/forge-local-workspace.md §4.4). Identity in a workspace is the natural key, so a
@@ -371,13 +372,17 @@ export async function rename(args: RenameArgs): Promise<Record<string, unknown>>
 
 /* ---------------- Components ---------------- */
 
-const UID = /^component:([a-z][a-z0-9-]{0,39})\/([a-z][a-z0-9-]{1,60})$/;
+/** component:<namespace>/<key> under the shared id rules (namespaces may hold underscores). */
+const UID = new RegExp('^component:' + COMPONENT_ID_RE.source.slice(1));
 const mapKey = (uid: string) => (uid.startsWith('app/') ? uid.slice(4) : uid);
 
 async function renameComponent(dir: string, manifest: any, from: string, to: string): Promise<Record<string, unknown>> {
     const m1 = UID.exec(from);
     const m2 = UID.exec(to);
-    if (!m1 || !m2) throw new Error('component keys look like component:<namespace>/<key> (lowercase, digits, -)');
+    if (!m1 || !m2)
+        throw new Error(
+            'component keys look like component:<namespace>/<key> (lowercase letters, digits and -; the namespace may also hold _)'
+        );
     const oldUid = `${m1[1]}/${m1[2]}`;
     const newUid = `${m2[1]}/${m2[2]}`;
     const oldDir = componentDir(oldUid);

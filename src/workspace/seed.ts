@@ -6,6 +6,7 @@ import { decompose, headerOf, writePortal } from './units.ts';
 import { readManifest, writeManifest, type InstanceState, type Manifest } from './manifest.ts';
 import { recordOfPath } from './status.ts';
 import { uidOfKey } from './records.ts';
+import { RECORD_IMPORT_STATEMENT_SOURCE } from '../create/component-id.ts';
 
 /**
  * Seeding an app pack (a workspace folder: portal.mjs, components/, themes/, assets/) onto an instance that doesn't
@@ -19,7 +20,8 @@ import { uidOfKey } from './records.ts';
 /** The records create_portal { source: { kind: 'empty' } } makes besides the portal itself. */
 export const EMPTY_DRAFT_KEYS = ['page:home', 'menu:primary', 'menu:footer', 'menu:account'];
 
-const IMPORT = /^\s*import\s+(?!type\s)[^'"]*['"](?:components|utilities):([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)['"]/gm;
+/** Value imports of component records (groups: namespace, key), the shared id rules. */
+const IMPORT = new RegExp(RECORD_IMPORT_STATEMENT_SOURCE, 'gm');
 const SITE_PATH = (slug: string) => new RegExp(`/site/${slug.replace(/[-]/g, '\\-')}(?=[/"'?#]|$)`, 'g');
 
 export interface PackInventory {

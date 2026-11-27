@@ -24,6 +24,7 @@ export type Kind =
     | 'viewRule'
     | 'recordField'
     | 'formatter'
+    | 'cellRenderer'
     | 'criteria';
 
 export interface Unit {
@@ -44,7 +45,17 @@ export interface Unit {
 
 const CRIT = ['availableFor', 'notAvailableFor'];
 export const CHILD_SLOTS: Record<string, string[]> = {
-    portal: ['portalWidgets', 'pages', 'panels', 'menus', 'viewRules', 'recordFields', 'formatters', ...CRIT],
+    portal: [
+        'portalWidgets',
+        'pages',
+        'panels',
+        'menus',
+        'viewRules',
+        'recordFields',
+        'formatters',
+        'cellRenderers',
+        ...CRIT,
+    ],
     page: ['widgets', 'variants', ...CRIT],
     variant: ['widgets', ...CRIT],
     panel: ['widgets', ...CRIT],
@@ -54,6 +65,7 @@ export const CHILD_SLOTS: Record<string, string[]> = {
     viewRule: [...CRIT],
     recordField: [],
     formatter: [],
+    cellRenderer: [],
 };
 
 /** Fields that make up a unit's key: a local rename changes these (used for rename hints). */
@@ -68,6 +80,7 @@ export const IDENTITY: Record<string, string[]> = {
     viewRule: ['name'],
     recordField: ['table', 'slot', 'field'],
     formatter: ['table', 'formatter'],
+    cellRenderer: ['table', 'field', 'fieldType', 'renderer'],
     criteria: [],
 };
 
@@ -211,7 +224,19 @@ export function decompose(def: any, aliases?: Map<string, string> | null): Decom
         node('recordField', `recordField:${r.table}/${r.slot}/${r.field}`, root, 'recordFields', r, fields);
     const fmts = arr(def.formatters);
     for (const r of fmts) node('formatter', `formatter:${r.table}/${r.formatter}`, root, 'formatters', r, fmts);
+    const cells = arr(def.cellRenderers);
+    for (const r of cells) node('cellRenderer', cellRendererKey(r), root, 'cellRenderers', r, cells);
     return { units, duplicates };
+}
+
+/**
+ * A list cell renderer row's unit key: cellRenderer:<table>/<field | type:<fieldType>>/<renderer>.
+ * @param {any} r the row as portal.mjs writes it
+ * @returns {string} the key
+ */
+export function cellRendererKey(r: any): string {
+    const what = r && r.field ? String(r.field) : 'type:' + String((r && r.fieldType) || '');
+    return `cellRenderer:${(r && r.table) || '*'}/${what}/${(r && r.renderer) || 'default'}`;
 }
 
 /** Structure record kinds (manifest keys with these prefixes are units). */
@@ -226,6 +251,7 @@ export const UNIT_PREFIXES = [
     'viewRule:',
     'recordField:',
     'formatter:',
+    'cellRenderer:',
     'criteria:',
 ];
 export const isUnitKey = (k: string) => UNIT_PREFIXES.some((p) => k.startsWith(p));

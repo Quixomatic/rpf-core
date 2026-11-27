@@ -1,5 +1,6 @@
 import { REACT_PORTAL_STYLE } from '../workspace/layout.ts';
 import type { ThemeTokens } from '../color/theme.ts';
+import { COMPONENT_KEY_RE, COMPONENT_NAMESPACE_RE } from './component-id.ts';
 
 /**
  * `rpforge init` answers → the Forge create_portal request. Pure (no I/O), shared by the CLI and its tests. The
@@ -9,8 +10,9 @@ import type { ThemeTokens } from '../color/theme.ts';
 
 export const SLUG = /^[a-z0-9][a-z0-9-]{1,39}$/;
 export const ICON = /^[a-z0-9][a-z0-9-]{0,59}$/;
-export const COMPONENT_NS = /^[a-z][a-z0-9-]{0,39}$/;
-export const COMPONENT_KEY = /^[a-z][a-z0-9-]{1,60}$/;
+/** The shared component id rules (./component-id.ts, generated from the server's lib/component-id.ts). */
+export const COMPONENT_NS = COMPONENT_NAMESPACE_RE;
+export const COMPONENT_KEY = COMPONENT_KEY_RE;
 export const LAYOUT_OPTIONS = ['frame', 'texture', 'contentPadding', 'subheader', 'subheaderTint'] as const;
 
 export type SourceKind = 'template' | 'portal' | 'empty';

@@ -1,5 +1,6 @@
 import { canonicalJson, isTrue, lf, parseJsonField, recordHash, sha256 } from './normalize.ts';
 import type { Snapshot, SnapComponent, SnapRecord } from './snapshot.ts';
+import { cellRendererKey } from './units.ts';
 
 /**
  * Snapshot → the apps/<name>/ file layout (apps/saleswon/README.md, .plans/forge-local-workspace.md §3):
@@ -23,6 +24,7 @@ export const TB = {
     viewRule: P + 'view_rule',
     recordField: P + 'record_field',
     formatter: P + 'formatter',
+    cellRenderer: P + 'cell_renderer',
     theme: P + 'theme',
     component: P + 'component',
     sourceFile: P + 'source_file',
@@ -493,6 +495,36 @@ export function serialize(snap: Snapshot, opts: SerializeOptions): Serialized {
                 return o;
             });
 
+    const cr = of(TB.cellRenderer);
+    if (cr.length)
+        def.cellRenderers = cr
+            .sort((a, b) =>
+                byOrder(a, b, (r) =>
+                    [r.fields.table, r.fields.field || 'type:' + r.fields.field_type, r.fields.renderer].join('/')
+                )
+            )
+            .map((r) => {
+                const f = r.fields;
+                const o: Record<string, unknown> = { table: f.table };
+                if (f.field) o.field = f.field;
+                else {
+                    o.fieldType = f.field_type;
+                    if (f.reference_table) o.refTable = f.reference_table;
+                }
+                o.c = compKey(f.component);
+                o.renderer = f.renderer || 'default';
+                const opts = parseJsonField(f.options);
+                if (nonEmptyObject(opts)) o.options = opts;
+                const pgs = list(f.pages).map((id) => pageRoute[id] || id);
+                if (pgs.length) o.pages = pgs;
+                o.order = parseInt(f.order, 10) || 0;
+                if (list(f.portals).length > 1) o.portals = list(f.portals);
+                if (f.roles) o.roles = f.roles;
+                if (!isTrue(f.active)) o.active = false;
+                track(cellRendererKey(o), r);
+                return o;
+            });
+
     /* ---------- Files ---------- */
     const files = new Map<string, string>();
     const header =
@@ -571,6 +603,8 @@ function writeComponent(
     if (nonEmptyObject(regions)) meta.regions = regions;
     const defaults = parseJsonField(f.default_options_json);
     if (nonEmptyObject(defaults)) meta.defaults = defaults;
+    const exported = parseJsonField(f.exports_json);
+    if (nonEmptyObject(exported)) meta.exports = exported;
     put('component.json', JSON.stringify(meta, null, 4) + '\n');
     put('main.tsx', lf(f.client_script || ''));
     if (lf(f.css || '').trim()) put('styles.css', lf(f.css));

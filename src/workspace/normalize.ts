@@ -37,13 +37,21 @@ export function canonicalJson(value: unknown): string {
 
 export const lf = (s: string) => s.replace(/\r\n/g, '\n');
 
+/**
+ * Fields added to a table's schema after workspaces existed: left out of the hash while empty, so records
+ * that don't use them keep the hashes stored at their last pull (no spurious changes after an upgrade).
+ */
+const OMIT_WHEN_EMPTY = ['exports_json'];
+/** JSON columns whose names don't end in _json (list cell renderer `options`). */
+const JSON_FIELDS = ['options'];
+
 export function normalizeFields(schema: TableSchema, raw: Record<string, string | undefined>): Record<string, string> {
     const out: Record<string, string> = {};
     for (const f of schema.fields) {
         let v = raw[f] === null || raw[f] === undefined ? '' : String(raw[f]);
         v = lf(v);
         if (schema.booleans.includes(f)) v = v === '1' || v === 'true' ? 'true' : 'false';
-        else if (/_json$/.test(f)) {
+        else if (/_json$/.test(f) || JSON_FIELDS.includes(f)) {
             const t = v.trim();
             if (t === '' || t === '{}' || t === 'null') v = '';
             else {
@@ -54,6 +62,7 @@ export function normalizeFields(schema: TableSchema, raw: Record<string, string 
                 }
             }
         }
+        if (v === '' && OMIT_WHEN_EMPTY.includes(f)) continue;
         out[f] = v;
     }
     return out;

@@ -319,6 +319,27 @@ export function unitRecord(ctx: RefContext, u: Unit): RawRecord | null {
                     active: bool(o.active !== false),
                 },
             };
+        case 'cellRenderer':
+            return {
+                table: TB.cellRenderer,
+                fields: {
+                    table: s(o.table),
+                    field: s(o.field),
+                    field_type: o.field ? '' : s(o.fieldType),
+                    reference_table: o.field ? '' : s(o.refTable),
+                    // The kit reference uses unique_id as its reference key: the value IS the unique id.
+                    component: o.c ? uidOfKey(s(o.c)) : '',
+                    renderer: s(o.renderer) || 'default',
+                    options: json(o.options),
+                    portals: Array.isArray(o.portals) ? o.portals.join(',') : pid,
+                    pages: (Array.isArray(o.pages) ? o.pages : [])
+                        .map((r: unknown) => refAs(ctx, 'page:', r))
+                        .join(','),
+                    roles: s(o.roles),
+                    order: num(o.order),
+                    active: bool(o.active !== false),
+                },
+            };
         default:
             return null;
     }
@@ -429,6 +450,8 @@ export function componentRecord(uid: string, files: Record<string, string>): Raw
             options_schema_json: schema === undefined ? '' : json(schema),
             default_options_json: json(meta.defaults),
             regions_json: json(meta.regions),
+            // component.json "exports": e.g. a list cell renderer kit's catalog ({ cellRenderers: { … } }).
+            exports_json: json(meta.exports),
         },
     };
 }

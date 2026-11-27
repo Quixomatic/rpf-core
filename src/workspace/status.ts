@@ -111,7 +111,8 @@ export interface PathRecord {
 }
 
 export function recordOfPath(p: string): PathRecord {
-    let m = /^components\/@([a-z0-9-]+)\/([a-z0-9-]+)\/(.+)$/.exec(p);
+    // Namespace folders may hold underscores (@x_saw_crm): the shared id rules.
+    let m = /^components\/@([a-z0-9_-]+)\/([a-z0-9-]+)\/(.+)$/.exec(p);
     if (m) {
         const uid = `${m[1]}/${m[2]}`;
         const name = m[3];
