@@ -199,6 +199,8 @@ export interface DevBoot {
     /** Components by uniqueId (everything the structure names, plus their record imports once compiled). */
     components: Record<string, DevComponent>;
     runtime: { onloadV2: boolean; documentTitle: boolean };
+    /** rpf holds a UI session (cookies + token): record watch works. 'header' = per-request auth, no AMB. */
+    session: 'session' | 'header';
     /** URL of the portal utilities sheet for this generation. */
     sheet: string;
     /** Problems to show in the overlay (compile errors, missing components, approximations). */

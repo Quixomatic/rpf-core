@@ -223,6 +223,10 @@ export async function readStructure(dir: string, ids: Record<string, string>): P
         menus[m.key] = { key: String(m.key), name: String(m.name || m.key), items: items(m.items, m.key) };
     }
 
+    // Form formatter components the portal maps (record forms load them by component sys_id).
+    for (const f of Array.isArray(def.formatters) ? def.formatters : [])
+        if (f && f.active !== false && f.c) used.add(uidOf(f.c));
+
     const cellRenderers: DevCellRenderer[] = (Array.isArray(def.cellRenderers) ? def.cellRenderers : [])
         .filter((r: any) => r && r.active !== false && r.c)
         .map((r: any, i: number): DevCellRenderer => {

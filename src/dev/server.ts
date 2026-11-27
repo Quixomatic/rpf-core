@@ -96,6 +96,8 @@ function proxied(path: string): boolean {
         path.startsWith('/sys_attachment.do') ||
         // Platform processors widgets call directly (GlideAjax-style xmlhttp.do).
         path === '/xmlhttp.do' ||
+        // AMB (record watch) over HTTP long-polling: the dev host's own Bayeux client (runtime/amb.ts).
+        path === '/amb' ||
         path.startsWith('/x-312987-portal/') ||
         path.startsWith('/images/') ||
         // db_image records (portal logos, banners) are served at the instance root by name.
@@ -399,9 +401,33 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             cellRenderers: structure.cellRenderers,
             components,
             runtime,
+            session: session.mode,
             sheet: `/__rpf/sheet/${gen}/${sheet.rev}.css`,
             problems: problems(),
         };
+    }
+
+    /* ---------------- Theme fonts ---------------- */
+
+    /**
+     * A curated web font as the real host self-hosts it: its `portal-font-<key>` ES module (FAMILY + FACES with the
+     * woff2 bytes), fetched from the instance with the session and cached in .forge/dev/fonts/<React Portal
+     * version>/ (James, 2026-11-27: fonts come from the instance; nothing bundled, nothing new stored there).
+     */
+    async function fontModule(key: string): Promise<string> {
+        const version = String((inst && inst.reactPortal) || 'unknown').replace(/[^0-9A-Za-z._-]/g, '_');
+        const file = join(forgeDir, 'dev', 'fonts', version, `${key}.js`);
+        if (existsSync(file)) return readFileSync(file, 'utf8');
+        const up = await upstream(`/uxasset/externals/@x-312987/portal-host/portal-font-${key}.jsdbx`, {
+            headers: { Accept: '*/*' },
+        });
+        if (!up.ok) throw new Error(`font ${key}: HTTP ${up.status}`);
+        // The module as served, minus its source map comment (the map isn't served locally).
+        const text = (await up.text()).replace(/^\/\/# sourceMappingURL=.*$/m, '');
+        if (!/export\s*\{/.test(text) || !/FACES/.test(text)) throw new Error(`font ${key}: not a font module`);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, text);
+        return text;
     }
 
     /* ---------------- SSE ---------------- */
@@ -588,6 +614,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 if (local(typeof i === 'string' ? i : i.placement)) out[id] = noServer(id);
             }
             if (real.length) {
+                const tUp = Date.now();
                 const up = await upstream('/api/x_312987_portal/rp/instances/initialize', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -599,6 +626,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     }),
                 });
                 const j: any = await up.json().catch(() => null);
+                if (process.env.RPF_DEBUG)
+                    o.log(`initialize ${real.length} instance(s) page=${body.page}: ${Date.now() - tUp} ms upstream`);
                 const data = j && j.result ? j.result.data || j.result : null;
                 if (!up.ok || !data)
                     for (const i of real) {
@@ -724,6 +753,11 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 return send(res, 200, r.module, MIME['.js']);
             }
             if (/^\/__rpf\/sheet\//.test(path)) return send(res, 200, await sheet.text(), MIME['.css']);
+            const fm = /^\/__rpf\/fonts\/([a-z0-9-]{2,40})\.js$/.exec(path);
+            if (fm)
+                return send(res, 200, await fontModule(fm[1]), MIME['.js'], {
+                    'Cache-Control': 'private, max-age=86400',
+                });
             if (path === '/__rpf/framework.css') return send(res, 200, await framework.text(), MIME['.css']);
             if (path.startsWith('/__rpf/host/')) {
                 const rel = normalize(decodeURIComponent(path.slice('/__rpf/host/'.length)));
