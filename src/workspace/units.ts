@@ -86,10 +86,15 @@ export const IDENTITY: Record<string, string[]> = {
 
 const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
+/**
+ * A unit's own fields (child slots left out). An empty list is the same as no list: pull never writes one (a
+ * panel's `pages: []` = every page, like no `pages`), so a hand-written `[]` mustn't read as a change.
+ */
 export function ownFields(kind: Kind, node: any): Record<string, unknown> {
     const slots = CHILD_SLOTS[kind] || [];
     const out: Record<string, unknown> = {};
-    for (const k of Object.keys(node || {})) if (!slots.includes(k)) out[k] = node[k];
+    for (const k of Object.keys(node || {}))
+        if (!slots.includes(k) && !(Array.isArray(node[k]) && node[k].length === 0)) out[k] = node[k];
     return out;
 }
 

@@ -174,6 +174,35 @@ export class Staging {
      * The current stage of a component's local server.js: staged once per content (a save re-stages), concurrent
      * callers share one request. Failures become an overlay notice and an instance-shaped error.
      */
+    /**
+     * What runs staged right now, for the diagnostics dock and agents: per component the script hash and the
+     * stage outcome (stage ids stay server-side), plus whether staging is available.
+     * @returns { available, components: [{ uid, hash, ok, code? }] }
+     */
+    async summary(): Promise<{
+        available: boolean | null;
+        message?: string;
+        components: { uid: string; hash: string; ok: boolean | null; code?: string }[];
+    }> {
+        const components = await Promise.all(
+            Array.from(this.stages.entries()).map(async ([uid, s]) => {
+                // A stage still in flight reports ok: null instead of holding the status request up.
+                const a = await Promise.race([s.answer, new Promise<null>((r) => setTimeout(() => r(null), 50))]);
+                return {
+                    uid,
+                    hash: s.hash.slice(0, 12),
+                    ok: a ? a.ok : null,
+                    code: a && !a.ok ? a.error.code : undefined,
+                };
+            })
+        );
+        return {
+            available: this.status ? this.status.available : null,
+            message: this.status && !this.status.available ? this.status.message || this.status.code : undefined,
+            components,
+        };
+    }
+
     async stage(uid: string): Promise<StageAnswer> {
         const avail = await this.availability();
         if (!avail.available) {

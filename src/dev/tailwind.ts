@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { SHADOW_INPUT_DEFAULTS, shadowDeclarations, shadowThemeLines } from '../../../dev-host/src/runtime/shadows.ts';
 
 /**
  * The portal utilities sheet for `rpf dev` (.plans/rpf-dev-and-forge.md §4.2–4.3): one Tailwind v4 sheet with every
@@ -71,6 +72,8 @@ export function portalInput(): string {
         '    --radius-md: calc(var(--radius) - 2px);',
         '    --radius-lg: var(--radius);',
         '    --radius-xl: calc(var(--radius) + 4px);',
+        // Theme shadow layers (dev-host runtime/shadows.ts): each size reads its per-layer variables.
+        ...shadowThemeLines(),
         '}',
         '@import "tailwindcss/utilities" layer(rp-portal);',
     ].join('\n');
@@ -89,6 +92,11 @@ export function frameworkInput(): string {
         '    --warning: oklch(0.769 0.165 70.1); --warning-foreground: oklch(0.21 0.04 60);',
         '    --info: oklch(0.606 0.25 292.7); --info-foreground: oklch(0.985 0 0);',
         '    --destructive-foreground: oklch(0.985 0 0);',
+        '}',
+        // Shadow inputs and layers at their defaults (Tailwind's own shadows); a theme with shadow tokens overrides.
+        ':host {',
+        ...Object.entries(SHADOW_INPUT_DEFAULTS).map(([k, v]) => `    --${k}: ${v};`),
+        ...shadowDeclarations(false).map((l) => '    ' + l),
         '}',
         ':host(.dark) {',
         '    --success: oklch(0.723 0.19 149.6); --warning: oklch(0.828 0.17 84.4); --info: oklch(0.702 0.183 293.5);',

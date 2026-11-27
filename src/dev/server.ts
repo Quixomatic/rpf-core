@@ -1,5 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    readdirSync,
+    rmSync,
+    watch,
+    writeFileSync,
+    type FSWatcher,
+} from 'node:fs';
 import { dirname, extname, join, normalize, relative, sep } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Config } from '../config.ts';
@@ -242,16 +251,46 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 css,
             };
         }
+        // A theme the workspace only references (another app's, e.g. React Portal's presets): a record, so it's
+        // fetched from the instance like a library component (GET rp_forge/theme: { revision, files: tokens.json,
+        // theme.css }), cached per revision in .forge/dev/themes/<key>/<revision>/, and used as is.
         try {
             const t: any = await o.client.get('/theme', { ref: key });
+            const file = (name: string): string => {
+                const f = Array.isArray(t && t.files) ? t.files.find((x: any) => x && x.path === name) : null;
+                return f && typeof f.content === 'string' ? f.content : '';
+            };
+            const cache = join(forgeDir, 'dev', 'themes', key, String((t && t.revision) || 0));
+            mkdirSync(cache, { recursive: true });
+            writeFileSync(join(cache, 'tokens.json'), file('tokens.json') || '{}');
+            writeFileSync(join(cache, 'theme.css'), file('theme.css'));
+            const tokens = JSON.parse(file('tokens.json') || '{}');
             return {
                 key,
-                name: t.name || key,
-                tokens: t.tokens || {},
-                tokensDark: t.tokensDark || null,
-                css: t.css || t.cssText || '',
+                name: (t && t.name) || key,
+                tokens: tokens.light || tokens,
+                tokensDark: tokens.dark || null,
+                css: file('theme.css'),
             };
-        } catch {
+        } catch (e: any) {
+            // Offline / no access: the newest cached revision, else no theme (logged, shown as a problem).
+            const dir = join(forgeDir, 'dev', 'themes', key);
+            const revs = existsSync(dir)
+                ? readdirSync(dir)
+                      .filter((r) => /^\d+$/.test(r))
+                      .sort((a, b) => Number(b) - Number(a))
+                : [];
+            if (revs.length) {
+                const tokens = JSON.parse(readFileSync(join(dir, revs[0], 'tokens.json'), 'utf8') || '{}');
+                return {
+                    key,
+                    name: key,
+                    tokens: tokens.light || tokens,
+                    tokensDark: tokens.dark || null,
+                    css: readFileSync(join(dir, revs[0], 'theme.css'), 'utf8'),
+                };
+            }
+            o.log(`theme ${key}: not available (${e && e.message})`);
             return null;
         }
     }
@@ -426,16 +465,28 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
      * version>/ (James, 2026-11-27: fonts come from the instance; nothing bundled, nothing new stored there).
      */
     async function fontModule(key: string): Promise<string> {
+        return hostChunk('fonts', `portal-font-${key}`, (t) => /FACES/.test(t));
+    }
+
+    /**
+     * One of the real host's standalone ES chunks (a font module), fetched
+     * from the instance with the session and cached in .forge/dev/<folder>/<React Portal version>/<name>.js. These
+     * chunks import nothing, so the browser loads them as they are; nothing of them is in the npm package.
+     * @param folder cache folder under .forge/dev ('fonts')
+     * @param name the chunk name (`portal-code`, `portal-font-inter`)
+     * @param valid a sanity check on the text (beyond having an export list)
+     */
+    async function hostChunk(folder: string, name: string, valid: (text: string) => boolean): Promise<string> {
         const version = String((inst && inst.reactPortal) || 'unknown').replace(/[^0-9A-Za-z._-]/g, '_');
-        const file = join(forgeDir, 'dev', 'fonts', version, `${key}.js`);
+        const file = join(forgeDir, 'dev', folder, version, `${name}.js`);
         if (existsSync(file)) return readFileSync(file, 'utf8');
-        const up = await upstream(`/uxasset/externals/@x-312987/portal-host/portal-font-${key}.jsdbx`, {
+        const up = await upstream(`/uxasset/externals/@x-312987/portal-host/${name}.jsdbx`, {
             headers: { Accept: '*/*' },
         });
-        if (!up.ok) throw new Error(`font ${key}: HTTP ${up.status}`);
+        if (!up.ok) throw new Error(`${name}: HTTP ${up.status}`);
         // The module as served, minus its source map comment (the map isn't served locally).
         const text = (await up.text()).replace(/^\/\/# sourceMappingURL=.*$/m, '');
-        if (!/export\s*\{/.test(text) || !/FACES/.test(text)) throw new Error(`font ${key}: not a font module`);
+        if (!/export\s*\{/.test(text) || !valid(text)) throw new Error(`${name}: not the expected module`);
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, text);
         return text;
@@ -578,6 +629,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
 
     /** Reads a request body (capped at 8 MB: attachments go through the proxy as streams instead). */
     function readBody(req: IncomingMessage): Promise<Buffer> {
+        const early = bodies.get(req);
+        if (early) return Promise.resolve(early);
         return new Promise((resolve, reject) => {
             const chunks: Buffer[] = [];
             let n = 0;
@@ -591,6 +644,43 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             req.on('end', () => resolve(Buffer.concat(chunks)));
             req.on('error', reject);
         });
+    }
+
+    /** Request bodies read ahead by the read-only check, so the handler that runs next still gets them. */
+    const bodies = new WeakMap<IncomingMessage, Buffer>();
+
+    /**
+     * Read-only browsers (entered with mode=readonly: rpf's agent tools by default): reads go through, writes are
+     * refused before anything reaches the instance. Allowed besides GET / HEAD: AMB (record watch), the batched
+     * message and property reads, GraphQL queries (not mutations), and server calls that only read (initialize,
+     * refresh, get). Everything else, Table API writes and `update` actions included, is a 403 rpf_read_only.
+     * @returns the refusal body, or null when the request may proceed
+     */
+    async function readOnlyRefusal(req: IncomingMessage, path: string): Promise<Record<string, unknown> | null> {
+        if (!/(?:^|;\s*)rpf_ro=1(?:;|$)/.test(String(req.headers.cookie || ''))) return null;
+        const method = String(req.method || 'GET');
+        if (method === 'GET' || method === 'HEAD') return null;
+        const refuse = (why: string) => ({
+            error: { status: 403, code: 'rpf_read_only', message: `rpf dev read-only browser: ${why}` },
+        });
+        if (path === '/amb' || path === '/__rpf/server/initialize' || path === '/__rpf/lib/refresh') return null;
+        if (path === '/api/x_312987_portal/rp/messages' || path === '/api/x_312987_portal/rp/properties') return null;
+        const body = await readBody(req);
+        bodies.set(req, body);
+        if (path === '/api/now/graphql')
+            return /\bmutation\b/.test(body.toString('utf8')) ? refuse('GraphQL mutations are refused') : null;
+        if (path.startsWith('/__rpf/server/execute/')) {
+            let action = '';
+            try {
+                action = String(JSON.parse(body.toString('utf8') || '{}').action || '');
+            } catch {
+                action = '';
+            }
+            return action === 'get' || action === 'initialize'
+                ? null
+                : refuse(`the server action "${action || '?'}" may write (only initialize, refresh and get run)`);
+        }
+        return refuse(`${method} ${path} is a write`);
     }
 
     /** Forwards one request to the instance with the session. */
@@ -835,7 +925,13 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     ? asked
                     : `/x/312987/portal/site/${encodeURIComponent(structure.slug)}`;
                 res.writeHead(302, {
-                    'Set-Cookie': `rpf_run=${secret}; HttpOnly; SameSite=Strict; Path=/`,
+                    // mode=readonly (agents' browsers): rpf refuses this browser's writes (readOnlyRefusal).
+                    'Set-Cookie': [
+                        `rpf_run=${secret}; HttpOnly; SameSite=Strict; Path=/`,
+                        url.searchParams.get('mode') === 'readonly'
+                            ? 'rpf_ro=1; HttpOnly; SameSite=Strict; Path=/'
+                            : 'rpf_ro=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0',
+                    ] as any,
                     Location: to,
                     'Cache-Control': 'no-store',
                 });
@@ -857,8 +953,19 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             )
                 return send(res, 403, 'rpf dev: cross-origin request refused');
 
-            if (path.startsWith('/x/312987/portal/site/'))
+            if (path.startsWith('/x/312987/portal/site/')) {
+                // One workspace = one portal: another portal's URL gets a clear page, never this portal rendered
+                // under that URL.
+                const asked = decodeURIComponent(path.slice('/x/312987/portal/site/'.length).split('/')[0] || '');
+                if (asked && asked !== structure.slug)
+                    return send(
+                        res,
+                        404,
+                        `<!doctype html><meta charset="utf-8"><title>rpf dev</title><body style="font:15px system-ui;max-width:640px;margin:60px auto;line-height:1.5"><h2>rpf dev: this server serves "${escapeHtml(structure.slug)}"</h2><p>The portal <code>${escapeHtml(asked)}</code> isn't in this workspace (${escapeHtml(structure.name)}). Each <code>rpf dev</code> server previews its own workspace's portal: run <code>rpf dev</code> in the workspace of <code>${escapeHtml(asked)}</code>, or <code>rpf pull</code> it into one first.</p><p><a href="/x/312987/portal/site/${encodeURIComponent(structure.slug)}">Open ${escapeHtml(structure.name)}</a></p></body>`,
+                        MIME['.html']
+                    );
                 return send(res, 200, shellHtml(), MIME['.html'], { 'Content-Security-Policy': CSP });
+            }
             if (path === '/__rpf/api/boot') return send(res, 200, JSON.stringify(bootJson()), MIME['.json']);
             if (path === '/__rpf/events') {
                 res.writeHead(200, {
@@ -871,7 +978,13 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 req.on('close', () => clients.delete(res));
                 return;
             }
-            if (path === '/__rpf/status') return send(res, 200, JSON.stringify(statsJson()), MIME['.json']);
+            if (path === '/__rpf/status')
+                return send(
+                    res,
+                    200,
+                    JSON.stringify({ ...statsJson(), staging: await staging.summary(), problems: problems() }),
+                    MIME['.json']
+                );
             const c = /^\/__rpf\/c\/(\d+)\/([a-z][a-z0-9_-]*)\/([a-z][a-z0-9-]*)\.js$/.exec(path);
             if (c) {
                 const uid = `${c[2]}/${c[3]}`;
@@ -916,6 +1029,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     'Cache-Control': 'no-cache',
                 });
             }
+            const refused = await readOnlyRefusal(req, path);
+            if (refused) return send(res, 403, JSON.stringify(refused), MIME['.json']);
             if (path.startsWith('/__rpf/server/')) return await serverCall(req, res, path);
             if (path === '/__rpf/lib/refresh' && req.method === 'POST') {
                 library.reset();
@@ -946,9 +1061,12 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
     function statsJson(): Record<string, unknown> {
         return {
             gen,
+            slug: structure.slug,
+            name: structure.name,
+            onInstance,
             components: compiled.size,
             missing: Array.from(missing.keys()),
-            sheetBytes: 0,
+            sheetCandidates: sheet.size,
             proxied: stats.proxied,
             proxyMsMean: mean(stats.proxyMs),
             compiles: stats.compiles,
@@ -959,6 +1077,21 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
     }
 
     const url = `http://127.0.0.1:${port}`;
+    // For agents and rpf's own tools (rpf preview, the MCP dev tools): where this run is and how to enter it.
+    // Owner-only, removed on a clean exit; a stale file is detected by its pid.
+    const sessionFile = join(forgeDir, 'dev', 'session.json');
+    try {
+        const info = {
+            url,
+            enterUrl: `${url}/__rpf/enter?k=${secret}`,
+            slug: structure.slug,
+            pid: process.pid,
+            startedAt: new Date().toISOString(),
+        };
+        writeFileSync(sessionFile, JSON.stringify(info, null, 2), { mode: 0o600 });
+    } catch {
+        // Agents then fall back to run.json (key + port).
+    }
     o.log(`ready in ${Date.now() - t0} ms`);
     // In the background: which workspace server scripts differ from the instance, and whether staging is available.
     void staging
@@ -977,6 +1110,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         stats: statsJson,
         async close() {
             if (watcher) watcher.close();
+            rmSync(sessionFile, { force: true });
             for (const c of clients) c.end();
             await new Promise<void>((r) => server.close(() => r()));
         },

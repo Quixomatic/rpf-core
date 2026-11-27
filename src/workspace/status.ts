@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ForgeClient } from '../client.ts';
-import { canonicalJson, lf, sha256 } from './normalize.ts';
+import { canonicalComponentMeta, canonicalJson, lf, sha256 } from './normalize.ts';
 import { fetchSnapshot, type Snapshot, type SnapRecord } from './snapshot.ts';
 import { serialize, type ManifestRecord, type Serialized } from './serialize.ts';
 import {
@@ -90,7 +90,9 @@ export function fileHash(path: string, data: string | Uint8Array): string {
     const text = typeof data === 'string' ? data : Buffer.from(data).toString('utf8');
     if (path.endsWith('.json')) {
         try {
-            return sha256(canonicalJson(JSON.parse(text)));
+            const v = JSON.parse(text);
+            // component.json: the serialized form (defaults left out), so spelled-out defaults aren't a change.
+            return sha256(canonicalJson(/(^|\/)component\.json$/.test(path) ? canonicalComponentMeta(v) : v));
         } catch {
             // Not JSON: hashed as text.
         }

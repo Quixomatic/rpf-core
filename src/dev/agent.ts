@@ -1,0 +1,648 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { FORGE_DIR } from '../workspace/layout.ts';
+
+/**
+ * Agent hooks for `rpf dev` (.plans/rpf-dev-and-forge.md D7): open a route of a running dev server in a headless
+ * browser, wait until it is idle, and report what an agent needs to see: the problems overlay, console errors,
+ * the server-call log, record watch state, the page title, and a screenshot.
+ *
+ * The browser is the machine's own Chrome / Edge / Chromium (a visible window by default, headless on request, or an
+ * attached browser that already runs with remote debugging), driven over the DevTools protocol with Node's built-in
+ * WebSocket (no Playwright or Puppeteer dependency), with its own profile under .forge/dev/agent-browser. Agents get
+ * full control (navigate, click, type, press, hover, scroll, select, evaluate, accessibility tree, console, network,
+ * screenshots). It enters the dev server in READ-ONLY mode by default: rpf refuses writes from that browser (Table API writes, server
+ * actions other than initialize / get), so an agent looking at a page can't change instance data by accident.
+ */
+
+/** What `rpf dev` writes to .forge/dev/session.json while it runs. */
+export interface DevSessionInfo {
+    url: string;
+    enterUrl: string;
+    slug: string;
+    pid: number;
+    startedAt: string;
+}
+
+/** A process is alive (signal 0 probes without killing). */
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (e: any) {
+        return e && e.code === 'EPERM';
+    }
+}
+
+/**
+ * The running dev server of a workspace, or null when none runs (no session file, or its process is gone).
+ * @param dir the workspace folder
+ */
+export function readDevSession(dir: string): DevSessionInfo | null {
+    const file = join(dir, FORGE_DIR, 'dev', 'session.json');
+    if (!existsSync(file)) return null;
+    try {
+        const s = JSON.parse(readFileSync(file, 'utf8')) as DevSessionInfo;
+        if (!s || !s.url || !s.enterUrl || !alive(Number(s.pid))) return null;
+        return s;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * GET a JSON path of the dev server with its run cookie (Node side; the server's Host and cookie checks apply).
+ * @param s the session
+ * @param path e.g. '/__rpf/status'
+ */
+export async function devJson(s: DevSessionInfo, path: string): Promise<any> {
+    const key = new URL(s.enterUrl).searchParams.get('k') || '';
+    const res = await fetch(s.url + path, { headers: { Cookie: `rpf_run=${key}`, Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`rpf dev ${path}: HTTP ${res.status}`);
+    return res.json();
+}
+
+/* ---------------- Browser ---------------- */
+
+/** Candidate browser executables per platform (RPF_CHROME wins). */
+function browserCandidates(): string[] {
+    const env = process.env.RPF_CHROME ? [process.env.RPF_CHROME] : [];
+    if (process.platform === 'win32') {
+        const roots = [process.env['PROGRAMFILES'], process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(
+            Boolean
+        ) as string[];
+        const rel = [
+            'Google\\Chrome\\Application\\chrome.exe',
+            'Microsoft\\Edge\\Application\\msedge.exe',
+            'Chromium\\Application\\chrome.exe',
+        ];
+        return env.concat(roots.flatMap((r) => rel.map((p) => join(r, p))));
+    }
+    if (process.platform === 'darwin')
+        return env.concat([
+            '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+            '/Applications/Chromium.app/Contents/MacOS/Chromium',
+            '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+        ]);
+    return env.concat([
+        '/usr/bin/google-chrome',
+        '/usr/bin/google-chrome-stable',
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
+        '/snap/bin/chromium',
+        '/usr/bin/microsoft-edge',
+    ]);
+}
+
+/** The first installed browser, or a clear error naming RPF_CHROME. */
+export function findBrowser(): string {
+    for (const c of browserCandidates()) if (c && existsSync(c)) return c;
+    throw new Error('No Chrome, Edge or Chromium found for rpf preview: install one or set RPF_CHROME to its path');
+}
+
+type Pending = { resolve: (v: any) => void; reject: (e: Error) => void };
+
+/** A minimal DevTools protocol client over one browser WebSocket (flat sessions). */
+class Cdp {
+    private seq = 0;
+    private pending = new Map<number, Pending>();
+    private listeners = new Set<(m: any) => void>();
+    constructor(private ws: WebSocket) {
+        ws.addEventListener('message', (ev: MessageEvent) => {
+            const m = JSON.parse(String(ev.data));
+            if (m.id && this.pending.has(m.id)) {
+                const p = this.pending.get(m.id)!;
+                this.pending.delete(m.id);
+                if (m.error) p.reject(new Error(`${m.error.message} (${m.error.code})`));
+                else p.resolve(m.result);
+            } else for (const l of this.listeners) l(m);
+        });
+        ws.addEventListener('close', () => {
+            for (const p of this.pending.values()) p.reject(new Error('browser connection closed'));
+            this.pending.clear();
+        });
+    }
+
+    /** One protocol call; sessionId targets a page. */
+    send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
+        const id = ++this.seq;
+        return new Promise((resolve, reject) => {
+            this.pending.set(id, { resolve, reject });
+            this.ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
+        });
+    }
+
+    /** Resolves with the first event matching the predicate (or rejects after ms). */
+    waitFor(pred: (m: any) => boolean, ms: number): Promise<any> {
+        return new Promise((resolve, reject) => {
+            const t = setTimeout(() => {
+                this.listeners.delete(l);
+                reject(new Error('timed out waiting for the browser'));
+            }, ms);
+            const l = (m: any) => {
+                if (!pred(m)) return;
+                clearTimeout(t);
+                this.listeners.delete(l);
+                resolve(m);
+            };
+            this.listeners.add(l);
+        });
+    }
+
+    /** Subscribes to every event; returns the unsubscribe. */
+    on(l: (m: any) => void): () => void {
+        this.listeners.add(l);
+        return () => this.listeners.delete(l);
+    }
+
+    close(): void {
+        try {
+            this.ws.close();
+        } catch {
+            // Already closed.
+        }
+    }
+}
+
+/* ---------------- The controlled browser ---------------- */
+
+export interface BrowserOptions {
+    /** No window (CI, scripts). Default: a visible window the user can watch. */
+    headless?: boolean;
+    /** Attach to a browser that already runs with remote debugging (e.g. http://127.0.0.1:9222) instead of launching one. */
+    attach?: string;
+    /** Profile folder of a launched browser (default .forge/dev/agent-browser of the workspace). */
+    profileDir?: string;
+}
+
+/** A connected browser: rpf's own (launched) or an attached one (never closed by rpf). */
+export interface AgentBrowser {
+    cdp: Cdp;
+    launched: boolean;
+    close(): Promise<void>;
+}
+
+/**
+ * Launches rpf's own browser (its profile folder, a visible window unless headless) or attaches to a running one.
+ * @param o launch / attach options
+ */
+export async function openBrowser(o: BrowserOptions & { profileDir: string }): Promise<AgentBrowser> {
+    let wsUrl = '';
+    let proc: ChildProcess | null = null;
+    if (o.attach) {
+        const v: any = await (await fetch(o.attach.replace(/\/$/, '') + '/json/version')).json();
+        wsUrl = v.webSocketDebuggerUrl;
+    } else {
+        mkdirSync(o.profileDir, { recursive: true });
+        const portFile = join(o.profileDir, 'DevToolsActivePort');
+        rmSync(portFile, { force: true });
+        const args = [
+            '--remote-debugging-port=0',
+            `--user-data-dir=${o.profileDir}`,
+            '--no-first-run',
+            '--no-default-browser-check',
+            '--disable-extensions',
+            'about:blank',
+        ];
+        if (o.headless) args.unshift('--headless=new', '--hide-scrollbars');
+        proc = spawn(findBrowser(), args, { stdio: 'ignore' });
+        // Chrome writes the port it picked into the profile folder.
+        const end = Date.now() + 20000;
+        let port = '';
+        while (!port && Date.now() < end) {
+            await new Promise((r) => setTimeout(r, 100));
+            if (existsSync(portFile)) port = readFileSync(portFile, 'utf8').split(/\r?\n/)[0].trim();
+            if (proc.exitCode !== null) break;
+        }
+        if (!port) {
+            proc.kill();
+            throw new Error('The browser did not start (no DevTools port)');
+        }
+        const v: any = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+        wsUrl = v.webSocketDebuggerUrl;
+    }
+    const ws = new WebSocket(wsUrl);
+    await new Promise<void>((resolve, reject) => {
+        ws.addEventListener('open', () => resolve(), { once: true });
+        ws.addEventListener('error', () => reject(new Error('could not connect to the browser')), { once: true });
+    });
+    const cdp = new Cdp(ws);
+    const launched = !o.attach;
+    return {
+        cdp,
+        launched,
+        async close() {
+            if (launched) await cdp.send('Browser.close').catch(() => {});
+            cdp.close();
+            if (proc) {
+                const p = proc;
+                setTimeout(() => p.exitCode === null && p.kill(), 2000).unref();
+            }
+        },
+    };
+}
+
+/** Options of DevPage.open (a route of the dev server). */
+export interface OpenOptions {
+    /** Portal-relative route ('' = home), as in the site URL (`orders/42`), or a site path starting with '/'. */
+    route?: string;
+    width?: number;
+    height?: number;
+    /** Force the mode on the portal's host element (never the stored preference). */
+    theme?: 'light' | 'dark';
+    /** Allow writes from this page (default false: read-only). */
+    write?: boolean;
+    /** Most time to wait for idle after load (default 20 s). */
+    timeoutMs?: number;
+}
+
+/** What an agent sees of the page: location, idle state, problems, console, server calls, record watch. */
+export interface PageReport {
+    url: string;
+    title: string;
+    idle: boolean;
+    readOnly: boolean;
+    problems: unknown[];
+    console: unknown[];
+    serverLog: unknown[];
+    amb: unknown;
+}
+
+/**
+ * Finds an element by a selector that pierces open shadow roots: a CSS selector, `text=<visible text>` (the
+ * smallest element whose text contains it), or `role=<role>[name=<accessible name>]`. Returns the expression body
+ * evaluated in the page.
+ */
+const FIND = `
+(sel) => {
+    const all = [];
+    const walk = (root) => { for (const el of root.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
+    walk(document);
+    const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    if (sel.startsWith('text=')) {
+        const t = sel.slice(5).trim().toLowerCase();
+        const hits = all.filter((el) => visible(el) && (el.innerText || el.textContent || '').trim().toLowerCase().includes(t));
+        return hits.filter((el) => !hits.some((o) => o !== el && el.contains(o)))[0] || null;
+    }
+    const m = /^role=([a-z]+)(?:\\[name=(.+)\\])?$/.exec(sel);
+    if (m) {
+        const implicit = { button: 'BUTTON', link: 'A', textbox: 'INPUT,TEXTAREA', checkbox: 'INPUT' };
+        const name = m[2] ? m[2].replace(/^['"]|['"]$/g, '').toLowerCase() : null;
+        return all.find((el) => {
+            const role = el.getAttribute('role') || (implicit[m[1]] && implicit[m[1]].split(',').includes(el.tagName) ? m[1] : '');
+            if (role !== m[1] || !visible(el)) return false;
+            if (!name) return true;
+            const label = (el.getAttribute('aria-label') || el.innerText || el.value || '').trim().toLowerCase();
+            return label.includes(name);
+        }) || null;
+    }
+    for (const el of all) if (el.matches && el.matches(sel)) return el;
+    return null;
+}`;
+
+/** Ring buffer push. */
+function keep<T>(list: T[], v: T, max = 300): void {
+    list.push(v);
+    if (list.length > max) list.splice(0, list.length - max);
+}
+
+/**
+ * One controlled page of a dev server: navigate, act (click, type, press, hover, scroll, select), evaluate, read
+ * the accessibility tree, screenshots, console and network logs. The page enters read-only unless `write`.
+ */
+export class DevPage {
+    private sessionId = '';
+    private targetId = '';
+    private network: { at: number; method: string; url: string; status?: number; ms?: number; failed?: string }[] = [];
+    private consoleLog: { at: number; level: string; text: string }[] = [];
+    private requests = new Map<string, { at: number; method: string; url: string }>();
+    readOnly = true;
+
+    constructor(
+        private browser: AgentBrowser,
+        private session: DevSessionInfo
+    ) {}
+
+    /** One protocol call on this page. */
+    private call(method: string, params: Record<string, unknown> = {}): Promise<any> {
+        return this.browser.cdp.send(method, params, this.sessionId);
+    }
+
+    /** Creates the page (a new window in an attached browser) and starts the logs. */
+    async init(width = 1440, height = 900): Promise<void> {
+        const { cdp } = this.browser;
+        const t = await cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true });
+        this.targetId = t.targetId;
+        const a = await cdp.send('Target.attachToTarget', { targetId: this.targetId, flatten: true });
+        this.sessionId = a.sessionId;
+        cdp.on((m) => {
+            if (m.sessionId !== this.sessionId) return;
+            const p = m.params || {};
+            if (m.method === 'Network.requestWillBeSent')
+                this.requests.set(p.requestId, { at: Date.now(), method: p.request.method, url: p.request.url });
+            else if (m.method === 'Network.responseReceived') {
+                const r = this.requests.get(p.requestId);
+                if (r) {
+                    keep(this.network, { ...r, status: p.response.status, ms: Date.now() - r.at });
+                    this.requests.delete(p.requestId);
+                }
+            } else if (m.method === 'Network.loadingFailed') {
+                const r = this.requests.get(p.requestId);
+                if (r) keep(this.network, { ...r, failed: p.errorText, ms: Date.now() - r.at });
+                this.requests.delete(p.requestId);
+            } else if (m.method === 'Runtime.consoleAPICalled')
+                keep(this.consoleLog, {
+                    at: Date.now(),
+                    level: p.type,
+                    text: (p.args || [])
+                        .map((x: any) => (x.value !== undefined ? String(x.value) : x.description || ''))
+                        .join(' ')
+                        .slice(0, 2000),
+                });
+            else if (m.method === 'Runtime.exceptionThrown')
+                keep(this.consoleLog, {
+                    at: Date.now(),
+                    level: 'exception',
+                    text: String(
+                        (p.exceptionDetails &&
+                            (p.exceptionDetails.exception?.description || p.exceptionDetails.text)) ||
+                            ''
+                    ).slice(0, 2000),
+                });
+        });
+        await this.call('Page.enable');
+        await this.call('Runtime.enable');
+        await this.call('Network.enable');
+        await this.resize(width, height);
+    }
+
+    /** Sets the viewport size. */
+    async resize(width: number, height: number): Promise<void> {
+        await this.call('Emulation.setDeviceMetricsOverride', {
+            width,
+            height,
+            deviceScaleFactor: 1,
+            mobile: width < 640,
+        });
+    }
+
+    /** Evaluates an expression in the page (promises awaited) and returns its JSON value. */
+    async evaluate(expression: string): Promise<any> {
+        const r = await this.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (r.exceptionDetails)
+            throw new Error(
+                (r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text
+            );
+        return r.result.value;
+    }
+
+    /** Opens a route through the enter link (sets the run cookie and the read-only cookie), then waits for idle. */
+    async open(o: OpenOptions = {}): Promise<PageReport> {
+        if (o.width || o.height) await this.resize(o.width || 1440, o.height || 900);
+        this.readOnly = !o.write;
+        const route = o.route || '';
+        const base = `/x/312987/portal/site/${encodeURIComponent(this.session.slug)}`;
+        const to = route.startsWith('/') ? route : route ? `${base}/params/page-id/${encodeURIComponent(route)}` : base;
+        const url = `${this.session.enterUrl}&to=${encodeURIComponent(to)}${o.write ? '' : '&mode=readonly'}`;
+        const loaded = this.browser.cdp.waitFor(
+            (m) => m.sessionId === this.sessionId && m.method === 'Page.loadEventFired',
+            30000
+        );
+        await this.call('Page.navigate', { url });
+        await loaded;
+        await this.waitIdle(o.timeoutMs || 20000);
+        if (o.theme) await this.setTheme(o.theme);
+        return this.report();
+    }
+
+    /** Forces light / dark on the portal's host element (the sheets key off :host(.dark)). */
+    async setTheme(theme: 'light' | 'dark'): Promise<void> {
+        await this.evaluate(
+            `(() => { const h = document.querySelector('rp-dev-portal'); if (h) { h.classList.toggle('dark', ${theme === 'dark'}); h.style.colorScheme = '${theme}'; } })()`
+        );
+    }
+
+    /**
+     * Waits until nothing is in flight for `quietMs` (the dev host's own request counter; AMB's long poll excluded).
+     * @returns true when idle was reached
+     */
+    async waitIdle(timeoutMs = 20000, quietMs = 600): Promise<boolean> {
+        const t0 = Date.now();
+        while (Date.now() - t0 < timeoutMs) {
+            const idle = await this.evaluate(
+                `(() => { const a = window.__RPF_AGENT__; return !!(a && a.idle(${quietMs}).idle); })()`
+            ).catch(() => false);
+            if (idle) return true;
+            await new Promise((r) => setTimeout(r, 150));
+        }
+        return false;
+    }
+
+    /** The page as an agent sees it. */
+    async report(): Promise<PageReport> {
+        const data = await this.evaluate(`(() => {
+            const a = window.__RPF_AGENT__;
+            return {
+                url: location.href, title: document.title, idle: !!(a && a.idle(600).idle),
+                problems: a ? a.problems() : [], console: a ? a.console() : [], serverLog: a ? a.serverLog() : [],
+                amb: a ? a.amb() : null,
+            };
+        })()`);
+        return { ...data, readOnly: this.readOnly };
+    }
+
+    /** The center of the element a selector finds (scrolled into view), or an error naming the selector. */
+    private async point(selector: string): Promise<{ x: number; y: number }> {
+        const p = await this.evaluate(`(() => {
+            const el = (${FIND})(${JSON.stringify(selector)});
+            if (!el) return null;
+            el.scrollIntoView({ block: 'center', inline: 'center' });
+            const r = el.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })()`);
+        if (!p) throw new Error(`No element matches ${selector}`);
+        return p;
+    }
+
+    /** Clicks an element (real mouse events at its center). */
+    async click(selector: string, o: { button?: 'left' | 'right'; clickCount?: number } = {}): Promise<void> {
+        const { x, y } = await this.point(selector);
+        const button = o.button || 'left';
+        const clickCount = o.clickCount || 1;
+        await this.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await this.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount });
+        await this.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount });
+    }
+
+    /** Hovers an element. */
+    async hover(selector: string): Promise<void> {
+        const { x, y } = await this.point(selector);
+        await this.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    }
+
+    /** Types text into the focused element (or clicks `selector` first). */
+    async type(text: string, selector?: string): Promise<void> {
+        if (selector) await this.click(selector);
+        await this.call('Input.insertText', { text });
+    }
+
+    /** Presses a key: Enter, Tab, Escape, Backspace, ArrowDown…, or a character; modifiers as "Control+a". */
+    async press(combo: string): Promise<void> {
+        const parts = combo.split('+');
+        const key = parts.pop() as string;
+        const mods = { Alt: 1, Control: 2, Meta: 4, Shift: 8 } as Record<string, number>;
+        const modifiers = parts.reduce((n, p) => n | (mods[p] || 0), 0);
+        const named: Record<string, { code: string; keyCode: number; text?: string }> = {
+            Enter: { code: 'Enter', keyCode: 13, text: '\r' },
+            Tab: { code: 'Tab', keyCode: 9 },
+            Escape: { code: 'Escape', keyCode: 27 },
+            Backspace: { code: 'Backspace', keyCode: 8 },
+            Delete: { code: 'Delete', keyCode: 46 },
+            ArrowUp: { code: 'ArrowUp', keyCode: 38 },
+            ArrowDown: { code: 'ArrowDown', keyCode: 40 },
+            ArrowLeft: { code: 'ArrowLeft', keyCode: 37 },
+            ArrowRight: { code: 'ArrowRight', keyCode: 39 },
+            Home: { code: 'Home', keyCode: 36 },
+            End: { code: 'End', keyCode: 35 },
+            PageUp: { code: 'PageUp', keyCode: 33 },
+            PageDown: { code: 'PageDown', keyCode: 34 },
+            ' ': { code: 'Space', keyCode: 32, text: ' ' },
+        };
+        const k = named[key] || {
+            code: key.length === 1 ? 'Key' + key.toUpperCase() : key,
+            keyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0,
+            text: key.length === 1 && !(modifiers & 7) ? key : undefined,
+        };
+        const base = { key, code: k.code, windowsVirtualKeyCode: k.keyCode, modifiers };
+        await this.call('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...base, text: k.text });
+        await this.call('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    }
+
+    /** Scrolls the page (or the element under `selector`) by dy / dx pixels with the mouse wheel. */
+    async scroll(dy: number, dx = 0, selector?: string): Promise<void> {
+        const at = selector ? await this.point(selector) : { x: 400, y: 400 };
+        await this.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: dx, deltaY: dy });
+    }
+
+    /** Picks an option of a native <select> by value or label. */
+    async select(selector: string, value: string): Promise<void> {
+        const ok = await this.evaluate(`(() => {
+            const el = (${FIND})(${JSON.stringify(selector)});
+            if (!el || el.tagName !== 'SELECT') return false;
+            const o = Array.from(el.options).find((x) => x.value === ${JSON.stringify(value)} || x.label === ${JSON.stringify(value)});
+            if (!o) return false;
+            el.value = o.value;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+        })()`);
+        if (!ok) throw new Error(`No <select> option ${value} at ${selector}`);
+    }
+
+    /** A PNG screenshot (base64) of the viewport, or the full page; the rpf dock is hidden in it. */
+    async screenshot(o: { fullPage?: boolean; withDock?: boolean } = {}): Promise<string> {
+        if (!o.withDock)
+            await this.evaluate(
+                `(() => { const r = document.querySelector('rp-dev-portal'); const d = r && r.shadowRoot && r.shadowRoot.querySelector('[data-rpf-overlay]'); if (d) d.style.visibility = 'hidden'; })()`
+            );
+        try {
+            const r = await this.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!o.fullPage });
+            return r.data;
+        } finally {
+            if (!o.withDock)
+                await this.evaluate(
+                    `(() => { const r = document.querySelector('rp-dev-portal'); const d = r && r.shadowRoot && r.shadowRoot.querySelector('[data-rpf-overlay]'); if (d) d.style.visibility = ''; })()`
+                ).catch(() => {});
+        }
+    }
+
+    /**
+     * The accessibility tree, pruned to what matters for finding things: role, name, value, state, nested; ignored
+     * and nameless generic nodes are folded into their children. At most `max` nodes.
+     */
+    async accessibility(max = 400): Promise<unknown[]> {
+        const { nodes } = await this.call('Accessibility.getFullAXTree');
+        const byId = new Map<string, any>(nodes.map((n: any) => [n.nodeId, n]));
+        let count = 0;
+        const build = (n: any): any[] => {
+            if (!n || count >= max) return [];
+            const kids = (n.childIds || []).flatMap((id: string) => build(byId.get(id)));
+            const role = n.role && n.role.value;
+            const name = n.name && n.name.value;
+            if (n.ignored || ((role === 'generic' || role === 'none' || role === 'StaticText') && !name)) return kids;
+            if (role === 'StaticText' || role === 'InlineTextBox') return name ? [{ text: name }] : [];
+            count++;
+            const out: any = { role, name: name || undefined };
+            if (n.value && n.value.value !== undefined && n.value.value !== '') out.value = n.value.value;
+            for (const p of n.properties || [])
+                if (
+                    ['focused', 'checked', 'expanded', 'selected', 'disabled', 'pressed'].includes(p.name) &&
+                    p.value.value
+                )
+                    out[p.name] = p.value.value;
+            if (kids.length) out.children = kids;
+            return [out];
+        };
+        const root = nodes.find((n: any) => !n.parentId);
+        return build(root);
+    }
+
+    /** Console messages and uncaught exceptions the page logged (CDP side), oldest first. */
+    consoleMessages(): { at: number; level: string; text: string }[] {
+        return this.consoleLog.slice();
+    }
+
+    /** Network requests (method, url, status, time), oldest first. */
+    networkLog(): { at: number; method: string; url: string; status?: number; ms?: number; failed?: string }[] {
+        return this.network.slice();
+    }
+
+    /** Closes the page. */
+    async close(): Promise<void> {
+        await this.browser.cdp.send('Target.closeTarget', { targetId: this.targetId }).catch(() => {});
+    }
+}
+
+/** The agent browser profile folder of a workspace. */
+export const agentProfileDir = (dir: string) => join(dir, FORGE_DIR, 'dev', 'agent-browser');
+
+/**
+ * Agent sessions per workspace, kept for a long-running host (the MCP server): one browser and one page per
+ * workspace folder, opened on first use.
+ */
+const sessions = new Map<string, { browser: AgentBrowser; page: DevPage; session: DevSessionInfo }>();
+
+/**
+ * The workspace's controlled page, creating the browser and page on first use (and again when the dev server
+ * restarted with another URL or key).
+ * @param dir the workspace folder
+ * @param o browser options (first use only)
+ */
+export async function agentPage(
+    dir: string,
+    o: BrowserOptions = {}
+): Promise<{ page: DevPage; session: DevSessionInfo }> {
+    const session = readDevSession(dir);
+    if (!session) throw new Error(`No rpf dev server runs for ${dir}: start it with \`rpf dev\` in that workspace`);
+    const cur = sessions.get(dir);
+    if (cur && cur.session.enterUrl === session.enterUrl) return { page: cur.page, session };
+    if (cur) {
+        await cur.page.close().catch(() => {});
+        await cur.browser.close().catch(() => {});
+        sessions.delete(dir);
+    }
+    const browser = await openBrowser({ ...o, profileDir: o.profileDir || agentProfileDir(dir) });
+    const page = new DevPage(browser, session);
+    await page.init();
+    sessions.set(dir, { browser, page, session });
+    return { page, session };
+}
+
+/** Closes every agent browser this process opened (exit hook). */
+export async function closeAgentBrowsers(): Promise<void> {
+    for (const [dir, s] of sessions) {
+        await s.browser.close().catch(() => {});
+        sessions.delete(dir);
+    }
+}

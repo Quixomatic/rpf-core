@@ -37,6 +37,29 @@ export function canonicalJson(value: unknown): string {
 
 export const lf = (s: string) => s.replace(/\r\n/g, '\n');
 
+const filled = (v: unknown) =>
+    !!v && typeof v === 'object' && (Array.isArray(v) ? v.length > 0 : Object.keys(v as object).length > 0);
+
+/**
+ * component.json in the form pull writes it (serialize.ts): defaults left out, so a hand-written file that spells a
+ * default out (`"serverMode": "none"`, `"active": true`, `"placeable": true` on a widget, empty `defaults` /
+ * `regions` / `exports`) hashes the same as the instance's copy of the same record. Without this a freshly pushed
+ * component read as a conflict (both sides "changed" against no base) right after a clean push.
+ * @param meta the parsed component.json
+ * @returns the canonical meta (unknown keys kept as they are)
+ */
+export function canonicalComponentMeta(meta: Record<string, unknown>): Record<string, unknown> {
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return meta;
+    const out: Record<string, unknown> = { ...meta };
+    if (out.description === undefined || out.description === null) out.description = '';
+    out.tailwind = out.tailwind === true || out.tailwind === 'true';
+    if (!out.serverMode || out.serverMode === 'none') delete out.serverMode;
+    if (out.active === undefined || out.active === true) delete out.active;
+    if (out.placeable !== undefined && !!out.placeable === (out.kind === 'widget')) delete out.placeable;
+    for (const k of ['regions', 'defaults', 'exports']) if (k in out && !filled(out[k])) delete out[k];
+    return out;
+}
+
 /**
  * Fields added to a table's schema after workspaces existed: left out of the hash while empty, so records
  * that don't use them keep the hashes stored at their last pull (no spurious changes after an upgrade).
