@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { SHADOW_INPUT_DEFAULTS, shadowDeclarations, shadowThemeLines } from '../../../dev-host/src/runtime/shadows.ts';
+import { SHADOW_INPUT_DEFAULTS, shadowDeclarations, shadowThemeLines } from './shadows.ts';
 
 /**
  * The portal utilities sheet for `rpf dev` (.plans/rpf-dev-and-forge.md §4.2–4.3): one Tailwind v4 sheet with every
@@ -72,7 +72,7 @@ export function portalInput(): string {
         '    --radius-md: calc(var(--radius) - 2px);',
         '    --radius-lg: var(--radius);',
         '    --radius-xl: calc(var(--radius) + 4px);',
-        // Theme shadow layers (dev-host runtime/shadows.ts): each size reads its per-layer variables.
+        // Theme shadow layers (shadows.ts): each size reads its per-layer variables.
         ...shadowThemeLines(),
         '}',
         '@import "tailwindcss/utilities" layer(rp-portal);',
