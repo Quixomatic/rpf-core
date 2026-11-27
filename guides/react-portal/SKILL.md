@@ -72,8 +72,9 @@ rpforge init --no-interactive --app x_acme_hr --new-update-set --name "HR Portal
   instead of creating a second portal.
 - A missing answer is exit code 2 naming the flag. `rpforge init --answers-schema` prints the answers file format;
   `rpforge init --answers init.json --no-interactive` takes them all from a file.
-- The owning application can't be React Portal itself or Global: React Portal's own portals belong to its demo seed
-  and can't be workspaces. Pick (or ask for) the customer's scoped application.
+- The owning application can't be Global. For a new portal, pick (or ask for) the customer's scoped application.
+  React Portal's own portals (sp, crm…) can be pulled and pushed too: their records belong to React Portal, the push
+  plan says so in one line, and the customer reconciles their edits after React Portal upgrades.
 
 ## 3. An existing portal: `rpforge pull`
 
