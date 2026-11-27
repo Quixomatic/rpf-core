@@ -1,5 +1,5 @@
 /**
- * @x-312987/forge-core: what the Forge MCP (packages/forge-mcp) and the rpforge CLI (packages/rpforge) share.
+ * @quixomatic/forge-core: what the Forge MCP (packages/forge-mcp) and the rpforge CLI (packages/rpforge) share.
  * Runs on Node 24+ and Bun. Only Forge REST (and read-only Table API calls) ever reach the instance.
  */
 export * from './errors.ts';

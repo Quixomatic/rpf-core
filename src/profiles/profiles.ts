@@ -47,7 +47,7 @@ export interface ProfilesFile {
     format: number;
     default: string;
     /** Settings that aren't per profile (e.g. the default workspace folder, Decision 9). */
-    defaults: { dir?: string };
+    defaults: { dir?: string; /** false turns the once-a-day update check off. */ updateCheck?: boolean };
     profiles: Record<string, Profile>;
 }
 

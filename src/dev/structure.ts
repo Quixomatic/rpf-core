@@ -1,0 +1,343 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { importPortal } from '../workspace/layout.ts';
+import type {
+    DevCellRenderer,
+    DevDefaultPanel,
+    DevMenuItem,
+    DevPage,
+    DevPanel,
+    DevPlacement,
+    DevVariant,
+} from '../../../dev-host/src/protocol.ts';
+
+/**
+ * portal.mjs → the dev host's structure (.plans/rpf-dev-and-forge.md §7.2). Pure data mapping from the workspace's
+ * own file format (forge-core serialize.ts writes it) to the dev host protocol, plus the instance sys_ids the
+ * workspace manifest records for each unit (placement:<owner>/<key>, page:<route>, …), so server calls can use
+ * real placements when they exist on the instance.
+ */
+
+/** A portal.mjs component reference ('list-view' = app/list-view) → uniqueId. */
+export const uidOf = (c: string): string => (String(c).includes('/') ? String(c) : 'app/' + String(c));
+
+/** Role lists in portal.mjs are comma-separated strings (or arrays). */
+export function roleList(v: unknown): string[] {
+    if (Array.isArray(v)) return v.map(String).filter(Boolean);
+    return String(v || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+const obj = (v: unknown): Record<string, unknown> =>
+    v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+export interface Structure {
+    def: any;
+    slug: string;
+    name: string;
+    home: string;
+    settings: Record<string, unknown>;
+    roles: string[];
+    theme: string;
+    layout: string | null;
+    layoutOptions: Record<string, unknown>;
+    regions: Record<string, DevPlacement[]>;
+    pages: DevPage[];
+    panels: DevPanel[];
+    menus: Record<string, { key: string; name: string; items: DevMenuItem[] }>;
+    cellRenderers: DevCellRenderer[];
+    /** Every component uniqueId the structure names. */
+    components: Set<string>;
+}
+
+/**
+ * Reads portal.mjs and maps it.
+ * @param dir the workspace folder
+ * @param ids unit key → instance sys_id (from forge.workspace.json), {} when the portal isn't on the instance
+ */
+export async function readStructure(dir: string, ids: Record<string, string>): Promise<Structure> {
+    const def = await importPortal(join(dir, 'portal.mjs'));
+    const used = new Set<string>();
+    const idOf = (unit: string) => ids[unit] || 'local:' + unit;
+
+    /** Placements of one owner (portal, page:<route>, variant:<route>#<key>, panel:<key>), by region. */
+    const placements = (list: unknown, owner: string, defaultRegion: string): Record<string, DevPlacement[]> => {
+        const out: Record<string, DevPlacement[]> = {};
+        const arr = Array.isArray(list) ? list : [];
+        arr.forEach((w: any, i: number) => {
+            if (!w || w.active === false) return;
+            const uid = uidOf(w.c);
+            used.add(uid);
+            const key = String(w.key || `${uid}#${i + 1}`);
+            const unit = `placement:${owner}/${key}`;
+            const p: DevPlacement = {
+                id: idOf(unit),
+                unit,
+                key,
+                region: String(w.region || defaultRegion),
+                order: Number(w.order) || 0,
+                component: uid,
+                options: obj(w.options),
+                classes: String(w.classes || ''),
+                layout: obj(w.layout),
+                style: obj(w.style),
+                roles: roleList(w.roles),
+            };
+            if (w.children && typeof w.children === 'object') {
+                const kids: Record<string, DevPlacement[]> = {};
+                for (const zone of Object.keys(w.children)) {
+                    const sub = placements(w.children[zone], owner, zone);
+                    for (const r of Object.keys(sub)) kids[r] = (kids[r] || []).concat(sub[r]);
+                }
+                p.children = kids;
+            }
+            (out[p.region] = out[p.region] || []).push(p);
+        });
+        for (const r of Object.keys(out)) out[r].sort((a, b) => a.order - b.order);
+        return out;
+    };
+
+    const defaultPanel = (dp: unknown): DevDefaultPanel | null => {
+        if (!dp) return null;
+        if (typeof dp === 'string') return { key: dp, args: {}, mobile: false };
+        const o = obj(dp);
+        const args: Record<string, string> = {};
+        for (const [k, v] of Object.entries(obj(o.args))) args[k] = String(v);
+        return { key: String(o.key || ''), args, mobile: o.mobile === true };
+    };
+
+    const layout = def.layout ? uidOf(def.layout) : null;
+    if (layout) used.add(layout);
+
+    const pages: DevPage[] = (Array.isArray(def.pages) ? def.pages : [])
+        .filter((p: any) => p && p.active !== false)
+        .map((p: any): DevPage => {
+            const route = String(p.route || '');
+            const owner = `page:${route}`;
+            const pl = p.layout ? uidOf(p.layout) : null;
+            if (pl) used.add(pl);
+            const variants: DevVariant[] = (Array.isArray(p.variants) ? p.variants : [])
+                .filter((v: any) => v && v.active !== false)
+                .map((v: any): DevVariant => {
+                    const vo = `variant:${route}#${v.key}`;
+                    const vl = v.layout ? uidOf(v.layout) : null;
+                    if (vl) used.add(vl);
+                    return {
+                        id: idOf(vo),
+                        key: String(v.key),
+                        name: String(v.name || v.key),
+                        title: String(v.title || p.title || p.name || route),
+                        order: Number(v.order) || 0,
+                        roles: roleList(v.roles),
+                        condition: String(v.condition || ''),
+                        layout: vl,
+                        layoutOptions: obj(v.layoutOptions),
+                        // A variant's 'inherit' means the portal default, not the base page's width (content-width.md).
+                        contentWidth: String(v.contentWidth || 'inherit'),
+                        defaultPanel: defaultPanel(v.defaultPanel),
+                        regions: placements(v.widgets, vo, 'main'),
+                    };
+                })
+                .sort((a: DevVariant, b: DevVariant) => a.order - b.order);
+            return {
+                id: idOf(owner),
+                route,
+                title: String(p.title || p.name || route),
+                order: Number(p.order) || 0,
+                roles: roleList(p.roles),
+                layout: pl,
+                layoutOptions: obj(p.layoutOptions),
+                contentWidth: String(p.contentWidth || 'inherit'),
+                defaultPanel: defaultPanel(p.defaultPanel),
+                regions: placements(p.widgets, owner, 'main'),
+                variants,
+            };
+        });
+
+    const panels: DevPanel[] = (Array.isArray(def.panels) ? def.panels : [])
+        .filter((p: any) => p && p.active !== false)
+        .map((p: any): DevPanel => {
+            const owner = `panel:${p.key}`;
+            return {
+                id: idOf(owner),
+                key: String(p.key),
+                title: String(p.title || p.key),
+                icon: String(p.icon || ''),
+                order: Number(p.order) || 0,
+                pages: Array.isArray(p.pages) ? p.pages.map(String) : [],
+                width: String(p.width || ''),
+                body: p.body === 'full' ? 'full' : 'default',
+                roles: roleList(p.roles),
+                regions: placements(p.widgets, owner, 'main'),
+            };
+        })
+        .sort((a: DevPanel, b: DevPanel) => a.order - b.order);
+
+    /** Menu items as written (type inferred from the field that's set). */
+    const items = (list: unknown, path: string): DevMenuItem[] =>
+        (Array.isArray(list) ? list : [])
+            .filter((it: any) => it && it.active !== false)
+            .slice()
+            .sort((a: any, b: any) => (Number(a.order) || 0) - (Number(b.order) || 0))
+            .map((it: any): DevMenuItem => {
+                const type: DevMenuItem['type'] = it.page
+                    ? 'page'
+                    : it.panel
+                      ? 'panel'
+                      : it.route !== undefined
+                        ? 'route'
+                        : it.url
+                          ? 'url'
+                          : it.type === 'separator'
+                            ? 'separator'
+                            : 'group';
+                const label = String(it.label || '');
+                const id = `item:${path}/${label || type}`;
+                return {
+                    id: ids[id] || id,
+                    type,
+                    label,
+                    icon: it.icon,
+                    badge: it.badge,
+                    tooltip: it.tooltip,
+                    page: it.page,
+                    route: it.route,
+                    url: it.url,
+                    panel: it.panel,
+                    params: it.params,
+                    query: it.query,
+                    record: it.record,
+                    portal: it.portal,
+                    target: it.target,
+                    match: it.match,
+                    collapsed: it.collapsed === true,
+                    roles: roleList(it.roles),
+                    children: items(it.children, `${path}/${label}`),
+                };
+            });
+    const menus: Structure['menus'] = {};
+    for (const m of Array.isArray(def.menus) ? def.menus : []) {
+        if (!m || m.active === false) continue;
+        menus[m.key] = { key: String(m.key), name: String(m.name || m.key), items: items(m.items, m.key) };
+    }
+
+    const cellRenderers: DevCellRenderer[] = (Array.isArray(def.cellRenderers) ? def.cellRenderers : [])
+        .filter((r: any) => r && r.active !== false && r.c)
+        .map((r: any, i: number): DevCellRenderer => {
+            const kit = uidOf(r.c);
+            used.add(kit);
+            const unit = `cellRenderer:${r.table || ''}/${r.field || r.fieldType || ''}/${r.renderer}`;
+            return {
+                id: ids[unit] || `local:${unit}#${i}`,
+                table: String(r.table || ''),
+                field: String(r.field || ''),
+                fieldType: String(r.fieldType || ''),
+                refTable: String(r.refTable || ''),
+                kit,
+                renderer: String(r.renderer || ''),
+                options: obj(r.options),
+                requires: Array.isArray(r.requires) ? r.requires.map(String) : [],
+                pages: Array.isArray(r.pages) ? r.pages.map(String) : [],
+                roles: roleList(r.roles),
+                order: Number(r.order) || 0,
+                scope: 'portal',
+            };
+        });
+
+    return {
+        def,
+        slug: String(def.slug),
+        name: String(def.name || def.slug),
+        home: String(def.home || ''),
+        settings: obj(def.settings),
+        roles: roleList(def.roles),
+        theme: String(def.theme || ''),
+        layout,
+        layoutOptions: obj(obj(def.settings).layoutOptions),
+        regions: placements(def.portalWidgets, 'portal', 'main'),
+        pages,
+        panels,
+        menus,
+        cellRenderers,
+        components: used,
+    };
+}
+
+/** A workspace component: its folder and component.json meta. */
+export interface WorkspaceComponent {
+    uniqueId: string;
+    dir: string;
+    name: string;
+    kind: string;
+    serverMode: string;
+    defaults: Record<string, unknown>;
+    regions: { name: string; acceptsContributions: boolean; label?: string }[];
+    /** options.schema.json, when present. */
+    optionsSchema: Record<string, unknown> | null;
+}
+
+/** Option name → `x-css-var` custom property, from an options schema's top-level properties. */
+export function cssVarsOf(schema: unknown): Record<string, string> {
+    const out: Record<string, string> = {};
+    const props = schema && typeof schema === 'object' ? (schema as any).properties : null;
+    if (!props || typeof props !== 'object') return out;
+    for (const [k, v] of Object.entries(props)) {
+        const name = v && typeof v === 'object' ? (v as any)['x-css-var'] : '';
+        if (typeof name === 'string' && /^--[A-Za-z0-9_-]+$/.test(name)) out[k] = name;
+    }
+    return out;
+}
+
+/** Every component under `components/@<ns>/<key>/` (component.json present). */
+export function workspaceComponents(dir: string): Map<string, WorkspaceComponent> {
+    const out = new Map<string, WorkspaceComponent>();
+    const root = join(dir, 'components');
+    if (!existsSync(root)) return out;
+    for (const nsDir of readdirSync(root)) {
+        if (!nsDir.startsWith('@')) continue;
+        const ns = nsDir.slice(1);
+        for (const key of readdirSync(join(root, nsDir))) {
+            const cdir = join(root, nsDir, key);
+            const cj = join(cdir, 'component.json');
+            if (!existsSync(cj)) continue;
+            let meta: any = {};
+            try {
+                meta = JSON.parse(readFileSync(cj, 'utf8'));
+            } catch {
+                meta = {};
+            }
+            let regions: WorkspaceComponent['regions'] = [];
+            const rj = join(cdir, 'regions.json');
+            if (existsSync(rj)) {
+                try {
+                    regions = JSON.parse(readFileSync(rj, 'utf8'));
+                } catch {
+                    regions = [];
+                }
+            } else if (Array.isArray(meta.regions)) regions = meta.regions;
+            let optionsSchema: Record<string, unknown> | null = null;
+            const sj = join(cdir, 'options.schema.json');
+            if (existsSync(sj)) {
+                try {
+                    optionsSchema = JSON.parse(readFileSync(sj, 'utf8'));
+                } catch {
+                    optionsSchema = null;
+                }
+            }
+            const uid = `${ns}/${key}`;
+            out.set(uid, {
+                uniqueId: uid,
+                dir: cdir,
+                name: String(meta.name || uid),
+                kind: String(meta.kind || 'widget'),
+                serverMode: String(meta.serverMode || 'none'),
+                defaults: obj(meta.defaults),
+                regions: Array.isArray(regions) ? regions : [],
+                optionsSchema,
+            });
+        }
+    }
+    return out;
+}

@@ -1,0 +1,835 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { dirname, extname, join, normalize, relative, sep } from 'node:path';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { Config } from '../config.ts';
+import type { ForgeClient } from '../client.ts';
+import { readManifest, instanceKey } from '../workspace/manifest.ts';
+import { ensureForgeDir } from '../workspace/layout.ts';
+import type { DevBoot, DevComponent, DevEvent, DevProblem, DevUser } from '../../../dev-host/src/protocol.ts';
+import { compileComponent, type CompileResult } from './compile.ts';
+import { Library } from './library.ts';
+import { mintSession, type DevSession } from './session.ts';
+import { frameworkInput, portalInput, Sheet } from './tailwind.ts';
+import { cssVarsOf, readStructure, workspaceComponents, type Structure, type WorkspaceComponent } from './structure.ts';
+import { forgeFetch } from '../transport.ts';
+
+/**
+ * `rpf dev`'s local server (.plans/rpf-dev-and-forge.md §3, §6, §9): serves the clean-room dev host, the
+ * workspace's structure as boot JSON, locally compiled components and the portal utilities sheet, proxies data
+ * calls to the instance with the session it holds, and pushes rebuilds to the page over SSE.
+ *
+ * Hardening (§6.3): 127.0.0.1 only, a Host check against DNS rebinding, a per-run secret cookie set by
+ * /__rpf/enter (SameSite=Strict, so other sites can't ride it), no CORS headers, rp_forge unreachable from the
+ * browser. Secrets never reach the browser or the log.
+ */
+
+export interface DevServerOptions {
+    /** The workspace folder (portal.mjs, components/, themes/, forge.workspace.json). */
+    dir: string;
+    config: Config;
+    client: ForgeClient;
+    /** The dev host's built assets (boot.js, chunks, css/, kit-candidates.json). */
+    assetsDir: string;
+    port?: number;
+    /** Rotate the persisted run key. */
+    newKey?: boolean;
+    /** Progress lines (stderr). */
+    log: (line: string) => void;
+}
+
+export interface DevServer {
+    url: string;
+    /** Opens the run: sets the secret cookie, then redirects to the portal. Never log it. */
+    enterUrl: string;
+    stats(): Record<string, unknown>;
+    close(): Promise<void>;
+}
+
+const MIME: Record<string, string> = {
+    '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.html': 'text/html; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.map': 'application/json; charset=utf-8',
+};
+
+/** Request headers never forwarded upstream (hop-by-hop, the browser's identity, compression we'd have to undo). */
+const DROP_REQ = new Set([
+    'host',
+    'connection',
+    'cookie',
+    'origin',
+    'referer',
+    'x-usertoken',
+    'accept-encoding',
+    'content-length',
+    'transfer-encoding',
+    'upgrade',
+    'keep-alive',
+    'sec-fetch-site',
+    'sec-fetch-mode',
+    'sec-fetch-dest',
+]);
+/** Response headers never passed back (cookies stay in the jar; the instance's security headers are its own). */
+const DROP_RES = new Set([
+    'set-cookie',
+    'content-encoding',
+    'content-length',
+    'transfer-encoding',
+    'connection',
+    'content-security-policy',
+    'strict-transport-security',
+    'x-frame-options',
+    'access-control-allow-origin',
+    'access-control-allow-credentials',
+]);
+
+/** Paths proxied to the instance (data APIs and the images components show). */
+function proxied(path: string): boolean {
+    if (path.startsWith('/api/x_312987_portal/rp_forge')) return false;
+    return (
+        path.startsWith('/api/') ||
+        path.endsWith('.iix') ||
+        path.startsWith('/sys_attachment.do') ||
+        // Platform processors widgets call directly (GlideAjax-style xmlhttp.do).
+        path === '/xmlhttp.do' ||
+        path.startsWith('/x-312987-portal/') ||
+        path.startsWith('/images/') ||
+        // db_image records (portal logos, banners) are served at the instance root by name.
+        /^\/[^/]+\.(svg|png|jpe?g|gif|webp|ico)$/i.test(path)
+    );
+}
+
+/** Mean of a list (0 for none). */
+const mean = (a: number[]) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
+
+/**
+ * Starts the dev server: mints the session, reads the structure, compiles everything the portal names (and their
+ * record imports, transitively), builds the sheet, then listens.
+ */
+export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
+    const t0 = Date.now();
+    const manifest = readManifest(o.dir);
+    const inst = manifest ? manifest.instances[instanceKey(o.config.instance)] : undefined;
+    const ids: Record<string, string> = {};
+    if (inst) for (const [k, r] of Object.entries(inst.records || {})) ids[k] = (r as any).id;
+    for (const [uid, d] of Object.entries((inst && inst.dependencies) || {})) ids['component:' + uid] = (d as any).id;
+    const forgeDir = ensureForgeDir(o.dir);
+    // The run key and port persist per workspace (.forge/dev/run.json, owner-only, gitignored), so a browser that
+    // entered once keeps working across restarts. `rpf dev --new-key` rotates the key.
+    const runFile = join(forgeDir, 'dev', 'run.json');
+    let saved: { key?: string; port?: number } = {};
+    try {
+        saved = JSON.parse(readFileSync(runFile, 'utf8'));
+    } catch {
+        saved = {};
+    }
+    const secret =
+        !o.newKey && /^[0-9a-f]{64}$/.test(String(saved.key || ''))
+            ? String(saved.key)
+            : randomBytes(32).toString('hex');
+    const library = new Library(o.client, join(forgeDir, 'dev', 'lib'));
+
+    let structure: Structure = await readStructure(o.dir, ids);
+    let wsComponents: Map<string, WorkspaceComponent> = workspaceComponents(o.dir);
+    o.log(`structure: ${structure.pages.length} pages, ${structure.components.size} components named`);
+
+    const session: DevSession = await mintSession(o.config, o.client.auth, structure.slug);
+    o.log(
+        session.mode === 'session'
+            ? 'session: browsing session minted (cookies + X-UserToken held by rpf)'
+            : 'session: header-signing mode (no UI session for this sign-in kind: record watch is off)'
+    );
+
+    /* ---------------- Upstream ---------------- */
+    const stats = { proxied: 0, proxyMs: [] as number[], compiles: 0, compileMs: [] as number[], errors: 0 };
+
+    /** One request to the instance with the browsing session (or the profile's header). */
+    async function upstream(
+        path: string,
+        init: { method?: string; headers?: Record<string, string>; body?: any } = {}
+    ) {
+        const send = async () => {
+            const h: Record<string, string> = { ...(init.headers || {}), ...(await session.headers()) };
+            const cookie = session.cookie();
+            if (cookie) h.Cookie = cookie;
+            if (session.token) h['X-UserToken'] = session.token;
+            const res = await forgeFetch(
+                o.config.instance + path,
+                {
+                    method: init.method || 'GET',
+                    headers: h,
+                    body: init.body,
+                    redirect: 'manual',
+                    duplex: 'half',
+                } as any,
+                o.config
+            );
+            session.absorb(res);
+            return res;
+        };
+        let res = await send();
+        const loc = res.headers.get('location') || '';
+        if (res.status === 401 || (res.status >= 300 && res.status < 400 && /login|logout/i.test(loc))) {
+            await res.body?.cancel().catch(() => {});
+            if (await session.remint()) res = await send();
+        }
+        return res;
+    }
+
+    /** JSON from the instance (unwrapping scripted REST's { result }), or null. */
+    async function upstreamJson(path: string): Promise<any> {
+        try {
+            const res = await upstream(path, { headers: { Accept: 'application/json' } });
+            if (!res.ok) return null;
+            const j: any = await res.json();
+            const r = j && typeof j === 'object' && 'result' in j ? j.result : j;
+            return r && r.data !== undefined ? r.data : r;
+        } catch {
+            return null;
+        }
+    }
+
+    /* ---------------- User, runtime switches, theme ---------------- */
+    const onInstance = !!(inst && inst.portal && inst.portal.id);
+    let user: DevUser | null = null;
+    let runtime = { onloadV2: true, documentTitle: true };
+    const boot = onInstance
+        ? await upstreamJson(`/api/x_312987_portal/rp/portals/${encodeURIComponent(structure.slug)}/bootstrap`)
+        : null;
+    if (boot && boot.user) {
+        user = boot.user;
+        if (boot.runtime)
+            runtime = {
+                onloadV2: boot.runtime.onloadV2 !== false,
+                documentTitle: boot.runtime.documentTitle !== false,
+            };
+    }
+    if (!user) user = await userFromTable(upstreamJson, o.config.user || '');
+    o.log(`user: ${user.userName} (${user.roles.length} roles)${boot ? ', from the portal bootstrap' : ''}`);
+
+    /** The theme from themes/<key>/ (tokens.json, theme.css, theme.json), else from the instance through Forge. */
+    async function readTheme(): Promise<DevBoot['theme']> {
+        const key = structure.theme;
+        if (!key) return null;
+        const tdir = join(o.dir, 'themes', key);
+        if (existsSync(join(tdir, 'tokens.json'))) {
+            const tokens = JSON.parse(readFileSync(join(tdir, 'tokens.json'), 'utf8'));
+            const meta = existsSync(join(tdir, 'theme.json'))
+                ? JSON.parse(readFileSync(join(tdir, 'theme.json'), 'utf8'))
+                : {};
+            const css = existsSync(join(tdir, 'theme.css')) ? readFileSync(join(tdir, 'theme.css'), 'utf8') : '';
+            return {
+                key,
+                name: meta.name || key,
+                tokens: tokens.light || tokens,
+                tokensDark: tokens.dark || null,
+                css,
+            };
+        }
+        try {
+            const t: any = await o.client.get('/theme', { ref: key });
+            return {
+                key,
+                name: t.name || key,
+                tokens: t.tokens || {},
+                tokensDark: t.tokensDark || null,
+                css: t.css || t.cssText || '',
+            };
+        } catch {
+            return null;
+        }
+    }
+    let theme = await readTheme();
+
+    /* ---------------- Components ---------------- */
+    const compiled = new Map<string, CompileResult>();
+    const meta = new Map<string, DevComponent>();
+    const missing = new Map<string, string>();
+    const assets = o.assetsDir;
+    const sheet = new Sheet(portalInput(), { cssDir: join(assets, 'css') });
+    const framework = new Sheet(frameworkInput(), { cssDir: join(assets, 'css') });
+    const kitCandidatesFile = join(assets, 'kit-candidates.json');
+    if (existsSync(kitCandidatesFile)) await sheet.add(JSON.parse(readFileSync(kitCandidatesFile, 'utf8')));
+
+    /** Compiles one component (workspace folder or library cache) and records its meta. */
+    async function compileOne(uid: string): Promise<CompileResult | null> {
+        const ws = wsComponents.get(uid);
+        let dir: string;
+        if (ws) {
+            dir = ws.dir;
+            meta.set(uid, {
+                uniqueId: uid,
+                name: ws.name,
+                kind: ws.kind as any,
+                serverMode: ws.serverMode as any,
+                regions: ws.regions,
+                defaults: ws.defaults,
+                source: 'workspace',
+                id: ids['component:' + uid] || '',
+                cssVars: cssVarsOf(ws.optionsSchema),
+            });
+        } else {
+            try {
+                const lib = await library.ensure(uid);
+                dir = lib.dir;
+                meta.set(uid, {
+                    uniqueId: uid,
+                    name: lib.meta.name,
+                    kind: lib.meta.kind as any,
+                    serverMode: lib.meta.serverMode as any,
+                    regions: lib.meta.regions,
+                    defaults: lib.meta.defaultOptions,
+                    source: 'library',
+                    id: lib.meta.id,
+                    cssVars: cssVarsOf(lib.meta.optionsSchema),
+                });
+            } catch (e: any) {
+                missing.set(uid, String(e && e.message ? e.message : e));
+                return null;
+            }
+        }
+        const r = await compileComponent({ uniqueId: uid, dir });
+        stats.compiles++;
+        stats.compileMs.push(r.ms);
+        compiled.set(uid, r);
+        missing.delete(uid);
+        return r;
+    }
+
+    /** Compiles the given components and, transitively, every record import they name (8 at a time). */
+    async function compileClosure(start: Iterable<string>, force = false): Promise<string[]> {
+        const queue = Array.from(start);
+        const seen = new Set<string>();
+        const done: string[] = [];
+        const worker = async () => {
+            while (queue.length) {
+                const uid = queue.shift() as string;
+                if (seen.has(uid)) continue;
+                seen.add(uid);
+                let r = compiled.get(uid) || null;
+                if (!r || force) {
+                    r = await compileOne(uid);
+                    done.push(uid);
+                }
+                if (r) for (const d of r.records) queue.push(d.replace(/^(components|utilities):/, ''));
+            }
+        };
+        await Promise.all(Array.from({ length: 8 }, worker));
+        return done;
+    }
+
+    /** Offers every compiled component's candidates and the placements' classes to the sheet. */
+    async function feedSheet(): Promise<boolean> {
+        const all = new Set<string>();
+        for (const r of compiled.values()) for (const c of r.candidates) all.add(c);
+        const walk = (regions: Record<string, any[]>) => {
+            for (const list of Object.values(regions || {}))
+                for (const p of list) {
+                    for (const c of String(p.classes || '').split(/\s+/)) if (c) all.add(c);
+                    if (p.children) walk(p.children);
+                }
+        };
+        walk(structure.regions);
+        for (const p of structure.pages) {
+            walk(p.regions);
+            for (const v of p.variants) walk(v.regions);
+        }
+        for (const p of structure.panels) walk(p.regions);
+        return sheet.add(all);
+    }
+
+    await compileClosure(structure.components);
+    await feedSheet();
+    o.log(
+        `compiled ${compiled.size} components in ${Date.now() - t0} ms total (${missing.size} missing); sheet ${(
+            (await sheet.text()).length / 1024
+        ).toFixed(0)} KB`
+    );
+
+    let gen = 1;
+
+    /** Overlay problems: compile errors, missing components. */
+    function problems(): DevProblem[] {
+        const out: DevProblem[] = [];
+        for (const r of compiled.values())
+            for (const e of r.errors)
+                out.push({
+                    level: 'error',
+                    component: r.uniqueId,
+                    file: e.file,
+                    line: e.line,
+                    column: e.column,
+                    message: e.message,
+                });
+        for (const [uid, why] of missing)
+            out.push({ level: 'error', component: uid, message: `Not available: ${why}` });
+        if (session.mode === 'header')
+            out.push({ level: 'warning', message: 'Record watch is off: this sign-in kind has no UI session' });
+        return out;
+    }
+
+    /** The boot JSON for the page. */
+    function bootJson(): DevBoot {
+        const components: Record<string, DevComponent> = {};
+        for (const [k, v] of meta) components[k] = v;
+        return {
+            gen,
+            instance: o.config.instance,
+            portal: {
+                id: (inst && inst.portal && inst.portal.id) || 'local:portal',
+                slug: structure.slug,
+                name: structure.name,
+                homeRoute: structure.home,
+                settings: structure.settings,
+                roles: structure.roles,
+                onInstance,
+            },
+            user: user as DevUser,
+            theme,
+            layout: structure.layout,
+            layoutOptions: structure.layoutOptions,
+            regions: structure.regions,
+            pages: structure.pages,
+            panels: structure.panels,
+            menus: structure.menus,
+            cellRenderers: structure.cellRenderers,
+            components,
+            runtime,
+            sheet: `/__rpf/sheet/${gen}/${sheet.rev}.css`,
+            problems: problems(),
+        };
+    }
+
+    /* ---------------- SSE ---------------- */
+    const clients = new Set<ServerResponse>();
+    function emit(e: DevEvent): void {
+        const line = `data: ${JSON.stringify(e)}\n\n`;
+        for (const c of clients) c.write(line);
+    }
+
+    /* ---------------- Watcher ---------------- */
+    let timer: NodeJS.Timeout | null = null;
+    const changed = new Set<string>();
+    let watcher: FSWatcher | null = null;
+    try {
+        watcher = watch(o.dir, { recursive: true }, (_ev, file) => {
+            if (!file) return;
+            const rel = String(file).split(sep).join('/');
+            if (rel.startsWith('.forge/') || rel.startsWith('node_modules/') || rel.startsWith('.git/')) return;
+            changed.add(rel);
+            if (timer) clearTimeout(timer);
+            // Editors write in bursts (temp file, rename, chmod): one rebuild per burst.
+            timer = setTimeout(rebuild, 60);
+        });
+    } catch (e: any) {
+        o.log(`watch: unavailable (${e && e.message}); restart rpf dev after edits`);
+    }
+
+    let rebuilding = Promise.resolve();
+    function rebuild(): void {
+        const files = Array.from(changed);
+        changed.clear();
+        rebuilding = rebuilding
+            .then(() => applyChanges(files))
+            .catch((e) => o.log(`rebuild failed: ${e && e.message}`));
+    }
+
+    /** Classifies changed files and rebuilds what they touch. */
+    async function applyChanges(files: string[]): Promise<void> {
+        const t = Date.now();
+        const uids = new Set<string>();
+        let structureChanged = false;
+        let themeChanged = false;
+        for (const f of files) {
+            const m = /^components\/@([^/]+)\/([^/]+)\/(.+)$/.exec(f);
+            if (m) {
+                // server.js runs on the instance (or through staging, D5): no client rebuild.
+                if (/(^|\/)server\.js$|\.server\.(js|ts)$/.test(m[3])) continue;
+                uids.add(`${m[1]}/${m[2]}`);
+            } else if (f === 'portal.mjs') structureChanged = true;
+            else if (f.startsWith('themes/')) themeChanged = true;
+        }
+        if (structureChanged) {
+            try {
+                structure = await readStructure(o.dir, ids);
+                await compileClosure(structure.components);
+            } catch (e: any) {
+                emit({
+                    type: 'problems',
+                    problems: [{ level: 'error', file: 'portal.mjs', message: String(e && e.message) }],
+                });
+                return;
+            }
+        }
+        if (uids.size) {
+            wsComponents = workspaceComponents(o.dir);
+            for (const uid of uids) await compileOne(uid);
+            // New record imports of the changed components.
+            await compileClosure(uids);
+        }
+        if (themeChanged) theme = await readTheme();
+        if (!uids.size && !structureChanged && !themeChanged) return;
+        await feedSheet();
+        gen++;
+        const ms = Date.now() - t;
+        if (structureChanged || themeChanged) emit({ type: 'structure', gen });
+        else emit({ type: 'remount', gen, changed: Array.from(uids), ms });
+        emit({ type: 'problems', problems: problems() });
+        o.log(
+            `rebuilt ${Array.from(uids).join(', ') || (structureChanged ? 'structure' : 'theme')} in ${ms} ms (gen ${gen})`
+        );
+    }
+
+    /* ---------------- HTTP ---------------- */
+    /** A free port: the asked one, else the last one this workspace used, else any. */
+    const tryPort = (want: number) =>
+        new Promise<number>((res) => {
+            const probe = createServer();
+            probe.once('error', () => res(-1));
+            probe.listen(want, '127.0.0.1', () => {
+                const p = (probe.address() as any).port;
+                probe.close(() => res(p));
+            });
+        });
+    let port = o.port ? await tryPort(o.port) : saved.port ? await tryPort(saved.port) : -1;
+    if (port < 0 && o.port) throw new Error(`port ${o.port} is in use`);
+    if (port < 0) port = await tryPort(0);
+    try {
+        mkdirSync(dirname(runFile), { recursive: true });
+        writeFileSync(runFile, JSON.stringify({ key: secret, port }, null, 2), { mode: 0o600 });
+    } catch {
+        // Not persisted: the next run gets a new key.
+    }
+    const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+    const secretBuf = Buffer.from(secret);
+
+    /** The run secret cookie is present and right (constant-time compare). */
+    function authorized(req: IncomingMessage): boolean {
+        const m = /(?:^|;\s*)rpf_run=([0-9a-f]{64})/.exec(String(req.headers.cookie || ''));
+        if (!m) return false;
+        const b = Buffer.from(m[1]);
+        return b.length === secretBuf.length && timingSafeEqual(b, secretBuf);
+    }
+
+    function send(
+        res: ServerResponse,
+        status: number,
+        body: string | Buffer,
+        type = 'text/plain; charset=utf-8',
+        extra: Record<string, string> = {}
+    ) {
+        res.writeHead(status, {
+            'Content-Type': type,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            ...extra,
+        });
+        res.end(body);
+    }
+
+    /** Reads a request body (capped at 8 MB: attachments go through the proxy as streams instead). */
+    function readBody(req: IncomingMessage): Promise<Buffer> {
+        return new Promise((resolve, reject) => {
+            const chunks: Buffer[] = [];
+            let n = 0;
+            req.on('data', (c: Buffer) => {
+                n += c.length;
+                if (n > 8 * 1024 * 1024) {
+                    reject(new Error('body too large'));
+                    req.destroy();
+                } else chunks.push(c);
+            });
+            req.on('end', () => resolve(Buffer.concat(chunks)));
+            req.on('error', reject);
+        });
+    }
+
+    /** Forwards one request to the instance with the session. */
+    async function proxy(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+        const t = Date.now();
+        const headers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(req.headers)) if (!DROP_REQ.has(k) && typeof v === 'string') headers[k] = v;
+        const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+        const body = hasBody ? await readBody(req) : undefined;
+        const up = await upstream(path, { method: req.method, headers, body });
+        const out: Record<string, string> = {};
+        up.headers.forEach((v, k) => {
+            if (!DROP_RES.has(k)) out[k] = v;
+        });
+        const buf = Buffer.from(await up.arrayBuffer());
+        stats.proxied++;
+        stats.proxyMs.push(Date.now() - t);
+        res.writeHead(up.status, out);
+        res.end(buf);
+    }
+
+    /** /__rpf/server/*: on-load and action calls, routed to the real runtime routes or refused (staging is D5). */
+    async function serverCall(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+        const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+        const json = (status: number, v: unknown) => send(res, status, JSON.stringify(v), MIME['.json']);
+        const local = (id: string) => !id || id.startsWith('local:');
+        const noServer = (id: string) => ({
+            ok: false,
+            error: {
+                status: 409,
+                code: 'dev_no_server',
+                message: `The server script of ${id.replace(/^local:/, '')} isn't on the instance yet (server script preview comes with staging)`,
+            },
+        });
+        if (path === '/__rpf/server/initialize') {
+            const real = (body.instances || []).filter((i: any) => !local(typeof i === 'string' ? i : i.placement));
+            const out: Record<string, unknown> = {};
+            for (const i of body.instances || []) {
+                const id = typeof i === 'string' ? i : i.id;
+                if (local(typeof i === 'string' ? i : i.placement)) out[id] = noServer(id);
+            }
+            if (real.length) {
+                const up = await upstream('/api/x_312987_portal/rp/instances/initialize', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: JSON.stringify({
+                        portal: structure.slug,
+                        page: body.page,
+                        instances: real,
+                        context: body.context,
+                    }),
+                });
+                const j: any = await up.json().catch(() => null);
+                const data = j && j.result ? j.result.data || j.result : null;
+                if (!up.ok || !data)
+                    for (const i of real) {
+                        const id = typeof i === 'string' ? i : i.id;
+                        out[id] = {
+                            ok: false,
+                            error: (j && j.result && j.result.error) || {
+                                status: up.status,
+                                code: 'http_' + up.status,
+                                message: 'initialize failed',
+                            },
+                        };
+                    }
+                else Object.assign(out, data.instances || {});
+            }
+            return json(200, { instances: out });
+        }
+        const m = /^\/__rpf\/server\/execute\/(.+)$/.exec(path);
+        if (m) {
+            const id = decodeURIComponent(m[1]);
+            if (local(id)) return json(409, { error: noServer(id).error });
+            const up = await upstream(`/api/x_312987_portal/rp/instances/${encodeURIComponent(id)}/execute`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ ...body, portal: structure.slug }),
+            });
+            const text = await up.text();
+            return send(res, up.status, text, MIME['.json']);
+        }
+        return json(404, { error: { status: 404, code: 'not_found', message: path } });
+    }
+
+    /** The page shell (same path shape as UI Builder's site page). */
+    function shellHtml(): string {
+        return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(structure.name)} | rpf dev</title>
+<link rel="icon" href="data:,">
+<script type="module" src="/__rpf/host/boot.js"></script>
+</head><body style="margin:0"><rp-dev-portal style="display:block;height:100vh"></rp-dev-portal></body></html>`;
+    }
+
+    const server = createServer(async (req, res) => {
+        try {
+            const host = String(req.headers.host || '');
+            if (!hosts.has(host)) return send(res, 403, 'rpf dev: wrong Host');
+            const url = new URL(req.url || '/', `http://${host}`);
+            const path = url.pathname;
+            if (path === '/__rpf/enter') {
+                const k = url.searchParams.get('k') || '';
+                if (k.length !== secret.length || !timingSafeEqual(Buffer.from(k), secretBuf))
+                    return send(res, 403, 'rpf dev: bad key');
+                // `to` may only be a path on this server (never an open redirect).
+                const asked = url.searchParams.get('to') || '';
+                const to = /^\/(?!\/)[^\\]*$/.test(asked)
+                    ? asked
+                    : `/x/312987/portal/site/${encodeURIComponent(structure.slug)}`;
+                res.writeHead(302, {
+                    'Set-Cookie': `rpf_run=${secret}; HttpOnly; SameSite=Strict; Path=/`,
+                    Location: to,
+                    'Cache-Control': 'no-store',
+                });
+                return res.end();
+            }
+            if (!authorized(req))
+                return send(
+                    res,
+                    403,
+                    '<!doctype html><meta charset="utf-8"><title>rpf dev</title><body style="font:15px system-ui;max-width:640px;margin:60px auto;line-height:1.5"><h2>rpf dev: this browser has no run key</h2><p>This local preview only opens through the link <code>rpf dev</code> printed in its terminal (it carries a key, so other websites cannot use your instance session through it).</p><p>Open that link, or run <code>rpf dev --open</code> to launch the browser with it. The key is kept per workspace, so the link keeps working across restarts.</p></body>',
+                    MIME['.html']
+                );
+            const origin = req.headers.origin;
+            if (
+                req.method !== 'GET' &&
+                req.method !== 'HEAD' &&
+                origin &&
+                !hosts.has(origin.replace(/^https?:\/\//, ''))
+            )
+                return send(res, 403, 'rpf dev: cross-origin request refused');
+
+            if (path.startsWith('/x/312987/portal/site/'))
+                return send(res, 200, shellHtml(), MIME['.html'], { 'Content-Security-Policy': CSP });
+            if (path === '/__rpf/api/boot') return send(res, 200, JSON.stringify(bootJson()), MIME['.json']);
+            if (path === '/__rpf/events') {
+                res.writeHead(200, {
+                    'Content-Type': 'text/event-stream',
+                    'Cache-Control': 'no-store',
+                    Connection: 'keep-alive',
+                });
+                res.write(`data: ${JSON.stringify({ type: 'problems', problems: problems() })}\n\n`);
+                clients.add(res);
+                req.on('close', () => clients.delete(res));
+                return;
+            }
+            if (path === '/__rpf/status') return send(res, 200, JSON.stringify(statsJson()), MIME['.json']);
+            const c = /^\/__rpf\/c\/(\d+)\/([a-z][a-z0-9_-]*)\/([a-z][a-z0-9-]*)\.js$/.exec(path);
+            if (c) {
+                const uid = `${c[2]}/${c[3]}`;
+                let r = compiled.get(uid);
+                if (!r) {
+                    await compileClosure([uid]);
+                    r = compiled.get(uid);
+                    if (r && (await feedSheet())) emit({ type: 'css', gen, changed: [uid] });
+                }
+                if (!r)
+                    return send(
+                        res,
+                        404,
+                        `export const deps = []; export const css = ''; export function factory() { throw new Error(${JSON.stringify(`rpf dev: ${uid}: ${missing.get(uid) || 'not found'}`)}); }`,
+                        MIME['.js']
+                    );
+                if (!r.ok) {
+                    const msg = r.errors
+                        .map((e) => `${e.file || ''}${e.line ? ':' + e.line : ''} ${e.message}`)
+                        .join('\n');
+                    return send(
+                        res,
+                        200,
+                        `export const deps = []; export const css = ''; export function factory() { throw new Error(${JSON.stringify(`Compile error in ${uid}:\n${msg}`)}); }`,
+                        MIME['.js']
+                    );
+                }
+                return send(res, 200, r.module, MIME['.js']);
+            }
+            if (/^\/__rpf\/sheet\//.test(path)) return send(res, 200, await sheet.text(), MIME['.css']);
+            if (path === '/__rpf/framework.css') return send(res, 200, await framework.text(), MIME['.css']);
+            if (path.startsWith('/__rpf/host/')) {
+                const rel = normalize(decodeURIComponent(path.slice('/__rpf/host/'.length)));
+                const abs = join(assets, rel);
+                if (relative(assets, abs).startsWith('..') || !existsSync(abs)) return send(res, 404, 'not found');
+                return send(res, 200, readFileSync(abs), MIME[extname(abs)] || 'application/octet-stream', {
+                    'Cache-Control': 'no-cache',
+                });
+            }
+            if (path.startsWith('/__rpf/server/')) return await serverCall(req, res, path);
+            if (path === '/__rpf/lib/refresh' && req.method === 'POST') {
+                library.reset();
+                await compileClosure(structure.components, true);
+                await feedSheet();
+                gen++;
+                emit({ type: 'remount', gen, changed: [], ms: 0 });
+                return send(res, 200, '{"ok":true}', MIME['.json']);
+            }
+            if (proxied(path)) return await proxy(req, res, path + url.search);
+            return send(res, 404, 'rpf dev: not found');
+        } catch (e: any) {
+            stats.errors++;
+            o.log(`error: ${req.method} ${String(req.url).split('?')[0]}: ${e && e.message}`);
+            if (!res.headersSent)
+                send(
+                    res,
+                    502,
+                    JSON.stringify({ error: { status: 502, code: 'rpf_dev', message: String(e && e.message) } }),
+                    MIME['.json']
+                );
+            else res.end();
+        }
+    });
+    await new Promise<void>((r) => server.listen(port, '127.0.0.1', () => r()));
+
+    function statsJson(): Record<string, unknown> {
+        return {
+            gen,
+            components: compiled.size,
+            missing: Array.from(missing.keys()),
+            sheetBytes: 0,
+            proxied: stats.proxied,
+            proxyMsMean: mean(stats.proxyMs),
+            compiles: stats.compiles,
+            compileMsMean: mean(stats.compileMs),
+            errors: stats.errors,
+            session: session.mode,
+        };
+    }
+
+    const url = `http://127.0.0.1:${port}`;
+    o.log(`ready in ${Date.now() - t0} ms`);
+    return {
+        url,
+        enterUrl: `${url}/__rpf/enter?k=${secret}`,
+        stats: statsJson,
+        async close() {
+            if (watcher) watcher.close();
+            for (const c of clients) c.end();
+            await new Promise<void>((r) => server.close(() => r()));
+        },
+    };
+}
+
+/**
+ * The page's CSP: everything from this origin; blob: for workers some libraries create; inline styles for the kit;
+ * 'unsafe-eval' because record forms run the platform's client scripts with new Function, as the instance's own CSP
+ * allows.
+ */
+const CSP =
+    "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'";
+
+function escapeHtml(s: string): string {
+    return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
+}
+
+/**
+ * The signed-in user when no portal bootstrap is available: sys_user by user name (or the session's own row) plus
+ * the names of its roles. ACLs apply; a user who can't read sys_user_has_role gets no roles (and a warning).
+ */
+async function userFromTable(get: (path: string) => Promise<any>, userName: string): Promise<DevUser> {
+    const q = userName ? `user_name=${userName}` : 'sys_id=javascript:gs.getUserID()';
+    const rows = await get(
+        `/api/now/table/sys_user?sysparm_limit=1&sysparm_fields=sys_id,user_name,name,first_name,last_name,email,title,time_zone,preferred_language&sysparm_query=${encodeURIComponent(q)}`
+    );
+    const u = (Array.isArray(rows) && rows[0]) || {};
+    const roleRows = u.sys_id
+        ? await get(
+              `/api/now/table/sys_user_has_role?sysparm_limit=1000&sysparm_fields=role.name&sysparm_query=${encodeURIComponent(`user=${u.sys_id}^state=active`)}`
+          )
+        : [];
+    const roles = Array.from(
+        new Set((Array.isArray(roleRows) ? roleRows : []).map((r: any) => r['role.name']).filter(Boolean))
+    ) as string[];
+    return {
+        sysId: u.sys_id || '',
+        userName: u.user_name || userName,
+        name: u.name || userName,
+        firstName: u.first_name || '',
+        lastName: u.last_name || '',
+        email: u.email || '',
+        title: u.title || '',
+        avatar: null,
+        roles,
+        timeZone: u.time_zone || '',
+        language: u.preferred_language || 'en',
+        isImpersonating: false,
+    };
+}

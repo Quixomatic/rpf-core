@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@x-312987/forge-core",
+      "name": "@quixomatic/forge-core",
       "dependencies": {
         "@napi-rs/keyring": "2.1.2",
         "culori": "4.0.2",
