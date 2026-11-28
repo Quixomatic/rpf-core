@@ -9,7 +9,8 @@ import { cellRendererKey } from './units.ts';
  * runner (scripts/seed/app-lib.mjs), never its code.
  *
  * Determinism: records sorted by order, then natural key, then sys_id; object keys in a fixed field order.
- * Prettier runs afterwards (layout.ts).
+ * Placements and menu items then follow the instance's own tie-break (instanceOrder). Prettier runs afterwards
+ * (layout.ts).
  */
 
 const P = 'x_312987_portal_';
@@ -78,6 +79,38 @@ const byOrder = (a: SnapRecord, b: SnapRecord, key: (r: SnapRecord) => string) =
     (parseInt(a.fields.order, 10) || 0) - (parseInt(b.fields.order, 10) || 0) ||
     key(a).localeCompare(key(b)) ||
     a.id.localeCompare(b.id);
+
+/**
+ * Equal-order siblings in the order the portal renders them. The runtime reads placements and menu items by
+ * `order, sys_created_on`, so among siblings that share a group (placements: a region; menu items: one level) and an
+ * order, the older record comes first. portal.mjs is what rpf dev and the seed render from, so it must hold that
+ * order; sys_id order (the plain sort) swaps them at random (sp's header bell and chat icons).
+ *
+ * Only the members of such a tie move, and only among their own positions in the plain sort, so a workspace without
+ * ties (or a snapshot from a server that doesn't send createdOn) is written exactly as before: a re-pull churns
+ * nothing. Equal creation times fall back to sys_id order.
+ * @param sorted siblings in the plain byOrder order
+ * @param group the tie group of a record (records of different groups never swap)
+ * @returns a new array, ties in creation order
+ */
+export function instanceOrder(sorted: SnapRecord[], group: (r: SnapRecord) => string): SnapRecord[] {
+    const out = sorted.slice();
+    const slots: Record<string, number[]> = {};
+    out.forEach((r, i) => {
+        const k = group(r) + '@' + (parseInt(r.fields.order, 10) || 0);
+        (slots[k] = slots[k] || []).push(i);
+    });
+    for (const idx of Object.values(slots)) {
+        if (idx.length < 2) continue;
+        const members = idx.map((i) => out[i]);
+        // An older server sends no creation times: keep the plain order rather than guess.
+        if (members.some((m) => !m.createdOn)) continue;
+        // sys_created_on is 'YYYY-MM-DD HH:mm:ss' (UTC), so text order is time order.
+        members.sort((a, b) => (a.createdOn || '').localeCompare(b.createdOn || '') || a.id.localeCompare(b.id));
+        idx.forEach((i, j) => (out[i] = members[j]));
+    }
+    return out;
+}
 
 const list = (s: string) =>
     String(s || '')
@@ -219,6 +252,20 @@ export function serialize(snap: Snapshot, opts: SerializeOptions): Serialized {
     };
     const placementTree = (top: SnapRecord[], owner: string): Record<string, unknown>[] => {
         const legacyCount: Record<string, number> = {};
+        const legacyIndex: Record<string, number> = {};
+        /**
+         * Numbers the keyless placements of one sibling list (`<parent>/<region>/<component>#<n>`) in the plain
+         * sort, before instanceOrder moves ties: the keys stay what earlier pulls wrote, whatever the tie order.
+         */
+        const numberLegacy = (siblings: SnapRecord[], parentKey: string) => {
+            for (const r of siblings) {
+                if (r.fields.seed_slot && r.fields.seed_slot.replace(/^spec:/, '')) continue;
+                const base = `${parentKey || '-'}/${r.fields.region}/${compKey(uidOf(r.fields.component))}`;
+                legacyCount[base] = (legacyCount[base] || 0) + 1;
+                legacyIndex[r.id] = legacyCount[base];
+            }
+        };
+        const byRegion = (r: SnapRecord) => r.fields.region || '';
         const build = (r: SnapRecord, defaultRegion: string, parentKey: string): Record<string, unknown> => {
             const f = r.fields;
             const w: Record<string, unknown> = {};
@@ -239,15 +286,13 @@ export function serialize(snap: Snapshot, opts: SerializeOptions): Serialized {
             if (nonEmptyObject(vis)) w.visibility = vis;
             if (f.classes) w.classes = f.classes;
             let key = slot;
-            if (!key) {
-                const base = `${parentKey || '-'}/${f.region}/${compKey(uidOf(f.component))}`;
-                legacyCount[base] = (legacyCount[base] || 0) + 1;
-                key = `${base}#${legacyCount[base]}`;
-            }
+            if (!key) key = `${parentKey || '-'}/${f.region}/${compKey(uidOf(f.component))}#${legacyIndex[r.id]}`;
             const fullKey = `placement:${owner}/${key}`;
             track(fullKey, r);
             critOut(w, r.id, fullKey.slice('placement:'.length));
-            const kids = (byParent[r.id] || []).slice().sort((a, b) => byOrder(a, b, () => ''));
+            const plainKids = (byParent[r.id] || []).slice().sort((a, b) => byOrder(a, b, () => ''));
+            numberLegacy(plainKids, slot || key);
+            const kids = instanceOrder(plainKids, byRegion);
             if (kids.length) {
                 const children: Record<string, unknown[]> = {};
                 for (const k of kids)
@@ -258,7 +303,9 @@ export function serialize(snap: Snapshot, opts: SerializeOptions): Serialized {
             }
             return w;
         };
-        return top.sort((a, b) => byOrder(a, b, () => '')).map((r) => build(r, 'main', ''));
+        const plainTop = top.sort((a, b) => byOrder(a, b, () => ''));
+        numberLegacy(plainTop, '');
+        return instanceOrder(plainTop, byRegion).map((r) => build(r, 'main', ''));
     };
     const topFor = (pred: (r: SnapRecord) => boolean) => (byParent[''] || []).filter(pred);
 
@@ -380,46 +427,46 @@ export function serialize(snap: Snapshot, opts: SerializeOptions): Serialized {
         (itemsByParent[k] = itemsByParent[k] || []).push(it);
     }
     const itemTree = (menuId: string, parentId: string, path: string): Record<string, unknown>[] =>
-        (itemsByParent[menuId + '/' + parentId] || [])
-            .slice()
-            .sort((a, b) => byOrder(a, b, (r) => r.fields.label))
-            .flatMap((it) => {
-                const f = it.fields;
-                const type = f.type || 'page';
-                const label = type === 'separator' ? `~separator@${f.order}` : f.label;
-                const key = `${path}/${label}`;
-                if (ignore.has(`item:${key}`)) {
-                    ignored.push(`item:${key}`);
-                    return [];
-                }
-                track(`item:${key}`, it);
-                const o: Record<string, unknown> = {};
-                if (type === 'page') o.page = pageRoute[f.page] || f.page;
-                else if (type === 'panel') o.panel = panelKey[f.panel] || f.panel;
-                else if (type === 'route') o.route = f.route;
-                else if (type === 'url') o.url = f.url;
-                else if (type !== 'group') o.type = type;
-                if (f.label) o.label = f.label;
-                if (f.icon) o.icon = f.icon;
-                o.order = parseInt(f.order, 10) || 0;
-                if (!isTrue(f.active)) o.active = false;
-                const params = parseJsonField(f.params_json);
-                if (params && typeof params === 'object' && !Array.isArray(params)) Object.assign(o, params);
-                if (f.tooltip) o.tooltip = f.tooltip;
-                if (f.match === 'exact') o.match = 'exact';
-                const target = f.target === '_self' || f.target === '_blank' ? f.target : '';
-                if (target && !(type === 'url' && target === '_blank') && type !== 'group' && type !== 'page')
-                    o.target = target;
-                if (isTrue(f.collapsed)) o.collapsed = true;
-                if (f.roles) o.roles = f.roles;
-                if (f.badge) o.badge = f.badge;
-                if (f.badge_script) o.badgeScript = f.badge_script;
-                if (f.condition) o.condition = f.condition;
-                if (f.script) o.script = f.script;
-                critOut(o, it.id, `item:${key}`);
-                if (type === 'group') o.children = itemTree(menuId, it.id, key);
-                return [o];
-            });
+        instanceOrder(
+            (itemsByParent[menuId + '/' + parentId] || []).slice().sort((a, b) => byOrder(a, b, (r) => r.fields.label)),
+            () => ''
+        ).flatMap((it) => {
+            const f = it.fields;
+            const type = f.type || 'page';
+            const label = type === 'separator' ? `~separator@${f.order}` : f.label;
+            const key = `${path}/${label}`;
+            if (ignore.has(`item:${key}`)) {
+                ignored.push(`item:${key}`);
+                return [];
+            }
+            track(`item:${key}`, it);
+            const o: Record<string, unknown> = {};
+            if (type === 'page') o.page = pageRoute[f.page] || f.page;
+            else if (type === 'panel') o.panel = panelKey[f.panel] || f.panel;
+            else if (type === 'route') o.route = f.route;
+            else if (type === 'url') o.url = f.url;
+            else if (type !== 'group') o.type = type;
+            if (f.label) o.label = f.label;
+            if (f.icon) o.icon = f.icon;
+            o.order = parseInt(f.order, 10) || 0;
+            if (!isTrue(f.active)) o.active = false;
+            const params = parseJsonField(f.params_json);
+            if (params && typeof params === 'object' && !Array.isArray(params)) Object.assign(o, params);
+            if (f.tooltip) o.tooltip = f.tooltip;
+            if (f.match === 'exact') o.match = 'exact';
+            const target = f.target === '_self' || f.target === '_blank' ? f.target : '';
+            if (target && !(type === 'url' && target === '_blank') && type !== 'group' && type !== 'page')
+                o.target = target;
+            if (isTrue(f.collapsed)) o.collapsed = true;
+            if (f.roles) o.roles = f.roles;
+            if (f.badge) o.badge = f.badge;
+            if (f.badge_script) o.badgeScript = f.badge_script;
+            if (f.condition) o.condition = f.condition;
+            if (f.script) o.script = f.script;
+            critOut(o, it.id, `item:${key}`);
+            if (type === 'group') o.children = itemTree(menuId, it.id, key);
+            return [o];
+        });
     // Items whose parent is ignored are ignored with it (itemTree never reaches them).
     def.menus = menus
         .slice()

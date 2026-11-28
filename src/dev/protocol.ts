@@ -128,6 +128,11 @@ export interface DevMenuItem {
     match?: 'exact' | 'prefix';
     collapsed?: boolean;
     roles: string[];
+    /**
+     * Visibility depends on what only the instance evaluates (a condition script, user criteria on the item or its
+     * page). rpf decides these items with the instance's own menus for the user (Node side; the dev host ignores it).
+     */
+    instanceAudience?: boolean;
     children: DevMenuItem[];
 }
 

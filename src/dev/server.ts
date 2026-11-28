@@ -20,7 +20,15 @@ import { compileComponent, type CompileResult } from './compile.ts';
 import { Library } from './library.ts';
 import { mintSession, type DevSession } from './session.ts';
 import { frameworkInput, portalInput, Sheet } from './tailwind.ts';
-import { cssVarsOf, readStructure, workspaceComponents, type Structure, type WorkspaceComponent } from './structure.ts';
+import {
+    applyInstanceAudience,
+    cssVarsOf,
+    instanceMenuIds,
+    readStructure,
+    workspaceComponents,
+    type Structure,
+    type WorkspaceComponent,
+} from './structure.ts';
 import { forgeFetch } from '../transport.ts';
 import { Staging, type StageError } from './staging.ts';
 
@@ -231,6 +239,13 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
     }
     if (!user) user = await userFromTable(upstreamJson, o.config.user || '');
     o.log(`user: ${user.userName} (${user.roles.length} roles)${boot ? ', from the portal bootstrap' : ''}`);
+    // Menu items with condition scripts or user criteria: the instance's own resolution for this user decides them
+    // (read once per run; a condition's result doesn't depend on local edits). Null = portal not on the instance.
+    const menuVisible = boot && boot.menus ? instanceMenuIds(boot.menus) : null;
+    {
+        const { hidden } = applyInstanceAudience(structure.menus, menuVisible);
+        if (hidden) o.log(`menus: ${hidden} item(s) hidden by the instance's conditions / criteria for this user`);
+    }
 
     /** The theme from themes/<key>/ (tokens.json, theme.css, theme.json), else from the instance through Forge. */
     async function readTheme(): Promise<DevBoot['theme']> {
@@ -447,7 +462,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             regions: structure.regions,
             pages: structure.pages,
             panels: structure.panels,
-            menus: structure.menus,
+            menus: applyInstanceAudience(structure.menus, menuVisible).menus,
             cellRenderers: structure.cellRenderers,
             components,
             runtime,

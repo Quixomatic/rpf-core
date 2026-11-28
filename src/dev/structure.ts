@@ -53,6 +53,55 @@ export interface Structure {
 }
 
 /**
+ * The ids of every item in the instance's menus for the signed-in user (bootstrap `menus`, already resolved: roles,
+ * user criteria, condition scripts, page access).
+ * @param menus bootstrap `menus` (menu key → NavItem trees with `children`)
+ * @returns the item ids (instance sys_ids)
+ */
+export function instanceMenuIds(menus: unknown): Set<string> {
+    const out = new Set<string>();
+    const walk = (list: unknown) => {
+        for (const it of Array.isArray(list) ? list : []) {
+            if (!it || typeof it !== 'object') continue;
+            if ((it as any).id) out.add(String((it as any).id));
+            walk((it as any).children);
+        }
+    };
+    if (menus && typeof menus === 'object') for (const k of Object.keys(menus)) walk((menus as any)[k]);
+    return out;
+}
+
+/**
+ * Menus with the instance's verdict on items rpf can't evaluate (K4): an item flagged `instanceAudience` that exists
+ * on the instance is kept only when the instance's own menus for this user hold it. Items that exist only locally
+ * (no instance id) stay visible, the documented approximation. Roles and page access stay local, so a local role
+ * edit still shows.
+ * @param menus the structure's menus
+ * @param visible instanceMenuIds of the bootstrap, null when the portal isn't on the instance (nothing changes)
+ * @returns the menus to render, and how many items the instance hid
+ */
+export function applyInstanceAudience(
+    menus: Structure['menus'],
+    visible: Set<string> | null
+): { menus: Structure['menus']; hidden: number } {
+    if (!visible) return { menus, hidden: 0 };
+    let hidden = 0;
+    const filter = (list: DevMenuItem[]): DevMenuItem[] =>
+        list
+            .filter((it) => {
+                // A local item keeps its `item:…` unit key as its id; instance items carry their sys_id.
+                const onInstance = /^[0-9a-f]{32}$/.test(it.id);
+                if (!it.instanceAudience || !onInstance || visible.has(it.id)) return true;
+                hidden++;
+                return false;
+            })
+            .map((it) => (it.children.length ? { ...it, children: filter(it.children) } : it));
+    const out: Structure['menus'] = {};
+    for (const k of Object.keys(menus)) out[k] = { ...menus[k], items: filter(menus[k].items) };
+    return { menus: out, hidden };
+}
+
+/**
  * Reads portal.mjs and maps it.
  * @param dir the workspace folder
  * @param ids unit key → instance sys_id (from forge.workspace.json), {} when the portal isn't on the instance
@@ -175,10 +224,20 @@ export async function readStructure(dir: string, ids: Record<string, string>): P
         })
         .sort((a: DevPanel, b: DevPanel) => a.order - b.order);
 
+    /** Whether a portal.mjs node carries user criteria (availableFor / notAvailableFor). */
+    const hasCriteria = (n: any) =>
+        !!n &&
+        ((Array.isArray(n.availableFor) && n.availableFor.length > 0) ||
+            (Array.isArray(n.notAvailableFor) && n.notAvailableFor.length > 0));
+    // Pages with user criteria: the instance hides their menu items from users the criteria exclude.
+    const criteriaPages = new Set<string>();
+    for (const p of Array.isArray(def.pages) ? def.pages : []) if (hasCriteria(p)) criteriaPages.add(String(p.route));
+
     /** Menu items as written (type inferred from the field that's set). */
     const items = (list: unknown, path: string): DevMenuItem[] =>
         (Array.isArray(list) ? list : [])
-            .filter((it: any) => it && it.active !== false)
+            // Dynamic items (a `script` that builds items) aren't evaluated by the runtime yet: it drops them.
+            .filter((it: any) => it && it.active !== false && it.type !== 'dynamic')
             .slice()
             .sort((a: any, b: any) => (Number(a.order) || 0) - (Number(b.order) || 0))
             .map((it: any): DevMenuItem => {
@@ -214,6 +273,11 @@ export async function readStructure(dir: string, ids: Record<string, string>): P
                     match: it.match,
                     collapsed: it.collapsed === true,
                     roles: roleList(it.roles),
+                    instanceAudience:
+                        !!String(it.condition || '').trim() ||
+                        hasCriteria(it) ||
+                        (!!it.page && criteriaPages.has(String(it.page))) ||
+                        undefined,
                     children: items(it.children, `${path}/${label}`),
                 };
             });

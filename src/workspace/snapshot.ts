@@ -16,6 +16,11 @@ export interface SnapRecord {
     modCount: number;
     updatedOn: string;
     updatedBy: string;
+    /**
+     * Placements and menu items, from servers that send it: sys_created_on, the runtime's tie-breaker for
+     * equal-order siblings (serialize.ts instanceOrder). Not part of any hash.
+     */
+    createdOn?: string;
     hash: string;
     fields: Record<string, string>;
 }
