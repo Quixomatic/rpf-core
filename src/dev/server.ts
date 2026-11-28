@@ -59,6 +59,27 @@ export interface DevServerOptions {
      * passes its own origin for the Preview tab. Unset: only this server may frame its pages.
      */
     frameAncestors?: string[];
+    /**
+     * Asked about each write a read-only browser makes (`rpf forge`'s "Browser writes", design §11): resolve true to
+     * let it through to the instance, false to refuse it as declined (`rpf_write_declined`), null to keep the
+     * read-only refusal. The request waits (parked) until the promise settles. Unset: read-only browsers never write.
+     */
+    onBrowserWrite?: (write: BrowserWrite) => Promise<boolean | null>;
+}
+
+/** A write a read-only browser attempted (what Forge's approval row shows). */
+export interface BrowserWrite {
+    method: string;
+    path: string;
+    /** Table API writes: the table and the record (sys_id) when the path names them. */
+    table?: string;
+    sysId?: string;
+    /** Field names in a JSON body (never their values). */
+    fields?: string[];
+    /** Server actions: the action name. */
+    action?: string;
+    /** Why rpf would refuse it in read-only mode. */
+    reason: string;
 }
 
 export interface DevServer {
@@ -706,6 +727,46 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         return refuse(`${method} ${path} is a write`);
     }
 
+    /**
+     * The read-only check plus the optional approval hook: a write a read-only browser makes is handed to
+     * `onBrowserWrite` (Forge parks it until the user answers); without the hook, or when it returns null, the
+     * read-only refusal stands.
+     */
+    async function writeRefusal(req: IncomingMessage, path: string): Promise<Record<string, unknown> | null> {
+        const refused = await readOnlyRefusal(req, path);
+        if (!refused || !o.onBrowserWrite) return refused;
+        const body = bodies.get(req);
+        let json: any = null;
+        try {
+            json = body && body.length ? JSON.parse(body.toString('utf8')) : null;
+        } catch {
+            json = null;
+        }
+        const table = /^\/api\/now\/(?:v\d+\/)?table\/([a-z0-9_]+)(?:\/([0-9a-f]{32}))?/.exec(path);
+        const write: BrowserWrite = {
+            method: String(req.method || ''),
+            path,
+            ...(table ? { table: table[1], ...(table[2] ? { sysId: table[2] } : {}) } : {}),
+            ...(json && typeof json === 'object' && !Array.isArray(json)
+                ? { fields: Object.keys(json).slice(0, 40) }
+                : {}),
+            ...(path.startsWith('/__rpf/server/execute/') && json?.action ? { action: String(json.action) } : {}),
+            reason: String((refused as any).error?.message || ''),
+        };
+        let decision: boolean | null = null;
+        try {
+            decision = await o.onBrowserWrite(write);
+        } catch {
+            decision = null;
+        }
+        if (decision === true) return null;
+        if (decision === false)
+            return {
+                error: { status: 403, code: 'rpf_write_declined', message: 'rpf dev: the user declined this write' },
+            };
+        return refused;
+    }
+
     /** Forwards one request to the instance with the session. */
     async function proxy(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
         const t = Date.now();
@@ -1052,7 +1113,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     'Cache-Control': 'no-cache',
                 });
             }
-            const refused = await readOnlyRefusal(req, path);
+            const refused = await writeRefusal(req, path);
             if (refused) return send(res, 403, JSON.stringify(refused), MIME['.json']);
             if (path.startsWith('/__rpf/server/')) return await serverCall(req, res, path);
             if (path === '/__rpf/lib/refresh' && req.method === 'POST') {
