@@ -1,3 +1,5 @@
+import { isComponentManifest } from './manifest.ts';
+import { trackedComponents } from './tracked.ts';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ForgeClient } from '../client.ts';
@@ -120,7 +122,10 @@ interface ComponentGroup {
 }
 
 export interface ChunkBody {
-    portal: string;
+    /** The portal's sys_id; absent for a component workspace (then `components`). */
+    portal?: string;
+    /** Component workspaces: every component the workspace holds (the server's allowlist). */
+    components?: string[];
     targetApp: string;
     updateSet: string;
     chunk: { index: number; count: number };
@@ -739,7 +744,9 @@ function chunks(a: Analysis, b: Build, args: PushArgs, pending: Pending | null):
     const budget = (args.chunkKb || DEFAULT_CHUNK_KB) * 1024;
     const maxComps = args.chunkComponents || DEFAULT_CHUNK_COMPONENTS;
     const base = {
-        portal: a.snap.portal.id,
+        ...(isComponentManifest(a.manifest)
+            ? { components: trackedComponents(a.dir, a.inst) }
+            : { portal: a.snap.portal.id }),
         targetApp: a.inst.app.id,
         updateSet: a.inst.updateSet.id,
         force: !!args.force,

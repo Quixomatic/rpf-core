@@ -13,7 +13,10 @@ export interface InstanceState {
     url: string;
     app: { scope: string; id: string; name: string };
     updateSet: { name: string; id: string };
+    /** The portal (a component workspace: empty slug and id). */
     portal: { slug: string; id: string };
+    /** Component workspaces: the tracked component uniqueIds (.plans/component-workspaces.md §2). */
+    components?: string[];
     reactPortal: string;
     syncedAt: string;
     syncedBy: string;
@@ -46,6 +49,8 @@ export interface Rename {
 
 export interface Manifest {
     format: 1;
+    /** 'component': a component-only workspace (no portal.mjs). Absent: a portal workspace. */
+    kind?: 'portal' | 'component';
     /** Natural keys the workspace never pulls or reports (Q-F), e.g. "item:primary/More". */
     ignore: string[];
     /** Images pulled even when nothing in the files names them. */
@@ -61,12 +66,25 @@ export function instanceKey(url: string): string {
     }
 }
 
+/** True for a component workspace's manifest. */
+export function isComponentManifest(m: Manifest | null): boolean {
+    return !!m && m.kind === 'component';
+}
+
 export function readManifest(dir: string): Manifest | null {
     const f = join(dir, MANIFEST);
     if (!existsSync(f)) return null;
     const m = JSON.parse(readFileSync(f, 'utf8'));
     if (m.format !== 1) throw new Error(`${MANIFEST}: unsupported format ${m.format}`);
-    return { format: 1, ignore: m.ignore || [], images: m.images || [], instances: m.instances || {} };
+    if (m.kind !== undefined && m.kind !== 'portal' && m.kind !== 'component')
+        throw new Error(`${MANIFEST}: unknown kind "${m.kind}" (update rpf)`);
+    return {
+        format: 1,
+        ...(m.kind === 'component' ? { kind: 'component' as const } : {}),
+        ignore: m.ignore || [],
+        images: m.images || [],
+        instances: m.instances || {},
+    };
 }
 
 /** Sorted keys everywhere, then Prettier: the file diffs cleanly in git. */
@@ -83,6 +101,7 @@ function sorted(v: any): any {
 export async function writeManifest(dir: string, m: Manifest): Promise<void> {
     const body = {
         format: m.format,
+        ...(m.kind === 'component' ? { kind: 'component' } : {}),
         ignore: m.ignore.slice().sort(),
         images: m.images.slice().sort(),
         instances: sorted(m.instances),

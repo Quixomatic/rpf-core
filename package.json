@@ -14,7 +14,7 @@
     },
     "scripts": {
         "typecheck": "bunx tsc --noEmit",
-        "test": "bun run test/profiles.ts && bun run test/order.ts",
+        "test": "bun run test/profiles.ts && bun run test/order.ts && bun run test/component-workspace.ts",
         "test:color": "bun run test/color.ts"
     },
     "dependencies": {

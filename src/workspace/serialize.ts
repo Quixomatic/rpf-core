@@ -59,8 +59,8 @@ export interface ManifestRecord {
 export interface Serialized {
     /** Relative path → content (text files as strings). */
     files: Map<string, string>;
-    /** The portal definition object (what portal.mjs exports). */
-    portal: Record<string, unknown>;
+    /** The portal definition object (what portal.mjs exports); null for a component workspace (no portal.mjs). */
+    portal: Record<string, unknown> | null;
     records: Record<string, ManifestRecord>;
     dependencies: Record<string, { id: string; scope: string; revision: number; build: string }>;
     ignored: string[];
@@ -184,6 +184,8 @@ export function serialize(snap: Snapshot, opts: SerializeOptions): Serialized {
 
     const of = (table: string) => snap.records.filter((r) => r.table === table);
     const portalRec = of(TB.portal)[0];
+    // A component workspace's snapshot: components (and their dependencies) only, no portal.mjs.
+    if (!portalRec) return componentsOnly(snap, records, check, notes, hashMismatches, ignored);
     const pages = of(TB.page);
     const variants = of(TB.variant);
     const panels = of(TB.panel);
@@ -619,6 +621,28 @@ export function serialize(snap: Snapshot, opts: SerializeOptions): Serialized {
             dependencies[r.uniqueId] = { id: r.id, scope: r.scope, revision: r.revision, build: r.build };
 
     return { files, portal: def, records, dependencies, ignored, notes, hashMismatches };
+}
+
+/**
+ * A component workspace's files (.plans/component-workspaces.md §2): every component folder, and the record
+ * imports outside the app as dependencies. `portal` is null (no portal.mjs).
+ */
+function componentsOnly(
+    snap: Snapshot,
+    records: Record<string, ManifestRecord>,
+    check: (r: SnapRecord, label: string) => void,
+    notes: string[],
+    hashMismatches: string[],
+    ignored: string[]
+): Serialized {
+    const files = new Map<string, string>();
+    for (const c of snap.components.slice().sort((a, b) => a.uniqueId.localeCompare(b.uniqueId)))
+        writeComponent(c, files, records, check, notes);
+    const dependencies: Serialized['dependencies'] = {};
+    for (const r of Object.values(snap.refs))
+        if (r.scope !== snap.portal.app.id)
+            dependencies[r.uniqueId] = { id: r.id, scope: r.scope, revision: r.revision, build: r.build };
+    return { files, portal: null, records, dependencies, ignored, notes, hashMismatches };
 }
 
 /** The virtual files of a component record (README "Layout"), then its source_file rows. */

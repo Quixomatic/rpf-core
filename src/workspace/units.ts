@@ -120,6 +120,8 @@ const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 export function decompose(def: any, aliases?: Map<string, string> | null): Decomposed {
     const units = new Map<string, Unit>();
     const duplicates: string[] = [];
+    // A component workspace has no portal.mjs: no units.
+    if (!def) return { units, duplicates };
     const al = (k: string) => (aliases && aliases.get(k)) || k;
     const add = (u: Omit<Unit, 'hash'>) => {
         if (units.has(u.key)) {

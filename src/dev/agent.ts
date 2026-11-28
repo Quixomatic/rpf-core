@@ -63,6 +63,26 @@ export async function devJson(s: DevSessionInfo, path: string): Promise<any> {
     return res.json();
 }
 
+/**
+ * Sends JSON to the running dev server with the run key (the component stage's PUT /__rpf/stage/state).
+ * @param s the dev session (session.json)
+ * @param path the server path
+ * @param method the HTTP method
+ * @param body the JSON body
+ */
+export async function devSend(s: DevSessionInfo, path: string, method: string, body: unknown): Promise<any> {
+    const key = new URL(s.enterUrl).searchParams.get('k') || '';
+    const res = await fetch(s.url + path, {
+        method,
+        headers: { Cookie: `rpf_run=${key}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    const json = text ? JSON.parse(text) : null;
+    if (!res.ok) throw new Error(`rpf dev ${path}: ${(json && json.error) || `HTTP ${res.status}`}`);
+    return json;
+}
+
 /* ---------------- Browser ---------------- */
 
 /** Candidate browser executables per platform (RPF_CHROME wins). */

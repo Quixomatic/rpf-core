@@ -172,6 +172,11 @@ export interface DevCellRenderer {
 
 /** Everything the dev host needs to render the portal. */
 export interface DevBoot {
+    /**
+     * The component stage (component workspaces, .plans/component-workspaces.md §5): the page has no layout and
+     * the dev host renders its main region in a plain frame. `note` replaces it when there is nothing to render.
+     */
+    stage?: { component: string; kind: string; note: string } | null;
     /** Module generation: bumped on every rebuild; part of component URLs. */
     gen: number;
     instance: string;

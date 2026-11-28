@@ -1,3 +1,6 @@
+import { isComponentManifest } from './manifest.ts';
+import { BASE_MARK } from './layout.ts';
+import { trackedComponents } from './tracked.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -199,13 +202,13 @@ export interface BaseView {
 async function loadBase(dir: string, inst: InstanceState, r: RView, rv: RenameView): Promise<BaseView> {
     const baseDir = join(dir, FORGE_DIR, 'base');
     const notes: string[] = [];
-    if (existsSync(join(baseDir, 'portal.mjs'))) {
+    if (hasBase(baseDir)) {
         const files = new Map<string, string | undefined>();
         for (const p of listFiles(baseDir)) {
             if (p === 'portal.mjs' || LOCAL_ONLY.has(p)) continue;
             files.set(p, fileHash(p, readFileSync(join(baseDir, p))));
         }
-        const def = await importPortal(join(baseDir, 'portal.mjs'));
+        const def = existsSync(join(baseDir, 'portal.mjs')) ? await importPortal(join(baseDir, 'portal.mjs')) : null;
         const units = new Map<string, Unit | undefined>(aliasedUnits(def, rv).units);
         for (const id of inst.unknownBase || []) {
             if (isUnitKey(id)) units.set(id, undefined);
@@ -398,6 +401,23 @@ export function snapshotSource(client: ForgeClient, portal: string): SnapshotSou
     return (content: boolean) => fetchSnapshot(client, portal, { content });
 }
 
+/**
+ * A component workspace's snapshot source: the app and every component the workspace knows (tracked, in the base,
+ * or a local folder).
+ * @param client the Forge client
+ * @param dir the workspace folder
+ * @param inst the instance state
+ */
+export function componentSnapshotSource(client: ForgeClient, dir: string, inst: InstanceState): SnapshotSource {
+    return (content: boolean) =>
+        fetchSnapshot(client, { app: inst.app.id, components: trackedComponents(dir, inst) }, { content });
+}
+
+/** A complete .forge/base/: portal.mjs (portal workspaces) or the marker (component workspaces). */
+function hasBase(baseDir: string): boolean {
+    return existsSync(join(baseDir, 'portal.mjs')) || existsSync(join(baseDir, BASE_MARK));
+}
+
 export async function analyze(
     dirArg: string,
     client: ForgeClient | null,
@@ -410,15 +430,20 @@ export async function analyze(
     if (!keys.length) throw new Error(`${MANIFEST} tracks no instance`);
     // The portal of the first instance entry is only used to ask the instance; the answer names the instance.
     const first = manifest.instances[keys[0]];
-    const source = opts.source || snapshotSource(client!, first.portal.id);
+    const componentWs = isComponentManifest(manifest);
+    const source =
+        opts.source ||
+        (componentWs ? componentSnapshotSource(client!, dir, first) : snapshotSource(client!, first.portal.id));
     let snap = opts.snapshot || (await source(!!opts.full));
     let full =
         !!opts.full || (opts.snapshot ? opts.snapshot.components.every((c) => 'client_script' in c.fields) : false);
     const instKey = instanceKey(snap.instance);
     const inst = manifest.instances[instKey];
     if (!inst) throw new Error(`${MANIFEST} has no base for ${instKey} (it tracks ${keys.join(', ')}): pull first`);
-    if (inst.portal.id !== snap.portal.id)
+    if (!componentWs && inst.portal.id !== snap.portal.id)
         throw new Error(`${dir} tracks portal ${inst.portal.slug} (${inst.portal.id}), not ${snap.portal.slug}`);
+    if (componentWs && inst.app.id !== snap.portal.app.id)
+        throw new Error(`${dir} tracks components of ${inst.app.scope}, not ${snap.portal.app.scope}`);
     const notes: string[] = [];
     const schemaHash = sha256(canonicalJson(snap.schema));
     if (inst.schemaHash && inst.schemaHash !== schemaHash)
@@ -438,14 +463,18 @@ export async function analyze(
         lFileHashes.set(p, fileHash(p, readFileSync(join(dir, p))));
     }
     const portalFile = join(dir, 'portal.mjs');
-    if (!existsSync(portalFile)) throw new Error(`${dir}/portal.mjs is missing`);
-    let lDef: any;
-    try {
-        lDef = await importPortal(portalFile);
-    } catch (e) {
-        throw new Error(`portal.mjs doesn't load: ${(e as Error).message}`);
+    let lDef: any = null;
+    if (componentWs) {
+        if (existsSync(portalFile)) notes.push('portal.mjs: a component workspace ignores it (it holds no portal)');
+    } else {
+        if (!existsSync(portalFile)) throw new Error(`${dir}/portal.mjs is missing`);
+        try {
+            lDef = await importPortal(portalFile);
+        } catch (e) {
+            throw new Error(`portal.mjs doesn't load: ${(e as Error).message}`);
+        }
+        assertPlainData(lDef);
     }
-    assertPlainData(lDef);
     const ld = decompose(lDef);
     if (ld.duplicates.length)
         notes.push(`portal.mjs: duplicate keys (the first one counts): ${ld.duplicates.join(', ')}`);
@@ -454,7 +483,7 @@ export async function analyze(
     // The base files as hashes, needed by the content=false shortcut.
     const baseDir = join(dir, FORGE_DIR, 'base');
     let baseFiles: Map<string, string> | null = null;
-    if (existsSync(join(baseDir, 'portal.mjs'))) {
+    if (hasBase(baseDir)) {
         baseFiles = new Map();
         for (const p of listFiles(baseDir))
             if (p !== 'portal.mjs' && !LOCAL_ONLY.has(p)) baseFiles.set(p, fileHash(p, readFileSync(join(baseDir, p))));
@@ -521,7 +550,7 @@ export async function analyze(
         lFileHashes,
         lUnits: ld.units,
         lDef,
-        lHeader: headerOf(portalFile),
+        lHeader: lDef ? headerOf(portalFile) : '',
         base,
         entries,
         untracked,

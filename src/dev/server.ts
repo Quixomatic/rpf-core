@@ -1,3 +1,14 @@
+import {
+    currentComponent,
+    isComponentWorkspace,
+    readStageFile,
+    stageStructure,
+    stateOf,
+    STAGE_DEFAULT_THEME,
+    STAGE_FILE,
+    writeStageFile,
+} from './stage.ts';
+import { cleanStageState, type StageFile, type StageInfo } from './stage-protocol.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
     existsSync,
@@ -182,8 +193,55 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
     // The page's CSP, with who may frame it: this server, plus Forge's origin when Forge runs the server.
     const ancestors = (o.frameAncestors || []).filter((x) => /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(x));
     const csp = `${CSP}; frame-ancestors 'self'${ancestors.map((a) => ' ' + a).join('')}`;
-    let structure: Structure = await readStructure(o.dir, ids);
     let wsComponents: Map<string, WorkspaceComponent> = workspaceComponents(o.dir);
+    // A component workspace (.plans/component-workspaces.md §5): no portal.mjs; the stage builds a one-page portal
+    // around the current component from stage.json.
+    const stageMode = isComponentWorkspace(o.dir);
+    let stageFile: StageFile = stageMode ? readStageFile(o.dir) : { components: {} };
+    let stageUid = '';
+    let stageMeta: { component: string; kind: string; note: string } | null = null;
+    let portalList: any[] | null = null;
+
+    /** Portals the stage can take a theme from (GET rp_forge/portals, read once per run). */
+    async function stagePortals(): Promise<
+        { slug: string; name: string; theme: { key: string; name: string } | null }[]
+    > {
+        if (!portalList) {
+            const r: any = await o.client.get('/portals');
+            portalList = Array.isArray(r) ? r : (r && r.portals) || [];
+        }
+        // The list's `theme` is the theme's sys_id; `themeInfo` carries its key and name.
+        return (portalList || []).map((p: any) => {
+            const t = p.themeInfo && p.themeInfo.key ? p.themeInfo : null;
+            return {
+                slug: String(p.slug || ''),
+                name: String(p.name || p.slug || ''),
+                theme: t ? { key: String(t.key), name: String(t.name || t.key) } : null,
+            };
+        });
+    }
+
+    /** The stage's portal for the current component and its state (theme key resolved from the picked portal). */
+    async function stageStructureNow(): Promise<Structure> {
+        // stage.json's current wins (a switch sets it); the last shown one is the fallback.
+        stageUid = currentComponent(wsComponents, stageFile, stageFile.current || stageUid);
+        const st = stateOf(stageFile, stageUid);
+        let key = st.theme || '';
+        if (!key && st.themePortal) {
+            try {
+                const p = (await stagePortals()).find((x) => x.slug === st.themePortal);
+                key = p && p.theme ? p.theme.key : '';
+            } catch (e: any) {
+                o.log(`stage: portals not available (${e && e.message})`);
+            }
+        }
+        // No theme picked (or the portal has none): a neutral preset, so the kit's tokens exist as on any portal.
+        const s = stageStructure(wsComponents, stageUid, st, key || STAGE_DEFAULT_THEME);
+        stageMeta = s.stage;
+        return s;
+    }
+
+    let structure: Structure = stageMode ? await stageStructureNow() : await readStructure(o.dir, ids);
     // Server scripts that aren't on the instance (changed or new) run staged (D5, §8).
     const staging = new Staging({
         client: o.client,
@@ -495,6 +553,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             cellRenderers: structure.cellRenderers,
             components,
             runtime,
+            stage: stageMode ? stageMeta : null,
             session: session.mode,
             sheet: `/__rpf/sheet/${gen}/${sheet.rev}.css`,
             problems: problems(),
@@ -584,12 +643,23 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 if (m[3] === 'server.js') serverUids.add(`${m[1]}/${m[2]}`);
                 if (/(^|\/)server\.js$|\.server\.(js|ts)$/.test(m[3])) continue;
                 uids.add(`${m[1]}/${m[2]}`);
-            } else if (f === 'portal.mjs') structureChanged = true;
-            else if (f.startsWith('themes/')) themeChanged = true;
+                if (stageMode && /^(component|regions)\.json$|^options\.schema\.json$/.test(m[3]))
+                    structureChanged = true;
+            } else if (f === 'portal.mjs' && !stageMode) structureChanged = true;
+            else if (f === STAGE_FILE && stageMode) {
+                // Our own writes (PUT /__rpf/stage/state) already rebuilt: only a hand edit counts.
+                const fresh = readStageFile(o.dir);
+                if (JSON.stringify(fresh) !== JSON.stringify(stageFile)) {
+                    stageFile = fresh;
+                    structureChanged = true;
+                    themeChanged = true;
+                }
+            } else if (f.startsWith('themes/')) themeChanged = true;
         }
         if (structureChanged) {
             try {
-                structure = await readStructure(o.dir, ids);
+                if (stageMode) wsComponents = workspaceComponents(o.dir);
+                structure = stageMode ? await stageStructureNow() : await readStructure(o.dir, ids);
                 await compileClosure(structure.components);
             } catch (e: any) {
                 emit({
@@ -993,6 +1063,103 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
 </head><body style="margin:0"><rp-dev-portal style="display:block;height:100vh"></rp-dev-portal></body></html>`;
     }
 
+    /** The stage chrome page (component workspaces): the dev host's stage entry around a frame of the portal. */
+    function stageHtml(): string {
+        return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stage | rpf dev</title>
+<link rel="icon" href="data:,">
+<script type="module" src="/__rpf/host/stage.js"></script>
+</head><body><div id="rpf-stage"></div></body></html>`;
+    }
+
+    /** Rebuilds the stage portal (component or state changed) and tells the frame. */
+    async function applyStage(): Promise<void> {
+        structure = await stageStructureNow();
+        await compileClosure(structure.components);
+        theme = await readTheme();
+        await feedSheet();
+        gen++;
+        emit({ type: 'structure', gen });
+        emit({ type: 'problems', problems: problems() });
+    }
+
+    /** GET /__rpf/stage/info: the components, the current one's state, the slug the frame renders under. */
+    async function stageInfo(): Promise<StageInfo> {
+        const server = await staging.availability().catch(() => null);
+        return {
+            slug: structure.slug,
+            current: stageUid,
+            components: Array.from(wsComponents.values())
+                .sort((a, b) => a.uniqueId.localeCompare(b.uniqueId))
+                .map((c) => ({
+                    uniqueId: c.uniqueId,
+                    name: c.name,
+                    kind: c.kind,
+                    serverMode: c.serverMode,
+                    defaults: c.defaults,
+                    optionsSchema: c.optionsSchema,
+                })),
+            state: stateOf(stageFile, stageUid),
+            server: server ? { available: !!server.available, message: server.message } : { available: false },
+            instance: o.config.instance,
+        };
+    }
+
+    /** The stage's own routes ('' handled → true). */
+    async function stageRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+        const path = url.pathname;
+        if (path === '/__rpf/stage') {
+            send(res, 200, stageHtml(), MIME['.html'], { 'Content-Security-Policy': csp });
+            return true;
+        }
+        if (path === '/__rpf/stage/info') {
+            const asked = url.searchParams.get('c') || '';
+            if (asked && asked !== stageUid && wsComponents.has(asked)) {
+                stageFile.current = asked;
+                await writeStageFile(o.dir, stageFile);
+                await (rebuilding = rebuilding.then(applyStage));
+            }
+            send(res, 200, JSON.stringify(await stageInfo()), MIME['.json']);
+            return true;
+        }
+        if (path === '/__rpf/stage/state' && req.method === 'PUT') {
+            let body: any = null;
+            try {
+                body = JSON.parse((await readBody(req)).toString('utf8') || 'null');
+            } catch {
+                body = null;
+            }
+            const uid = body && typeof body.component === 'string' ? body.component : '';
+            if (!uid || !wsComponents.has(uid)) {
+                send(res, 400, JSON.stringify({ error: `No component "${uid}" in this workspace` }), MIME['.json']);
+                return true;
+            }
+            stageFile.components[uid] = cleanStageState(body.state);
+            stageFile.current = uid;
+            await writeStageFile(o.dir, stageFile);
+            await (rebuilding = rebuilding.then(applyStage));
+            send(res, 200, JSON.stringify({ slug: structure.slug, gen }), MIME['.json']);
+            return true;
+        }
+        if (path === '/__rpf/stage/portals') {
+            send(res, 200, JSON.stringify(await stagePortals()), MIME['.json']);
+            return true;
+        }
+        if (path === '/__rpf/stage/themes') {
+            const r: any = await o.client.get('/themes');
+            const list = (Array.isArray(r) ? r : (r && r.themes) || []).filter((t: any) => t && t.active !== false);
+            send(
+                res,
+                200,
+                JSON.stringify(list.map((t: any) => ({ key: String(t.key), name: String(t.name || t.key) }))),
+                MIME['.json']
+            );
+            return true;
+        }
+        return false;
+    }
+
     const server = createServer(async (req, res) => {
         try {
             const host = String(req.headers.host || '');
@@ -1007,7 +1174,9 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 const asked = url.searchParams.get('to') || '';
                 const to = /^\/(?!\/)[^\\]*$/.test(asked)
                     ? asked
-                    : `/x/312987/portal/site/${encodeURIComponent(structure.slug)}`;
+                    : stageMode
+                      ? '/__rpf/stage'
+                      : `/x/312987/portal/site/${encodeURIComponent(structure.slug)}`;
                 res.writeHead(302, {
                     // mode=readonly (agents' browsers): rpf refuses this browser's writes (readOnlyRefusal).
                     'Set-Cookie': [
@@ -1041,7 +1210,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 // One workspace = one portal: another portal's URL gets a clear page, never this portal rendered
                 // under that URL.
                 const asked = decodeURIComponent(path.slice('/x/312987/portal/site/'.length).split('/')[0] || '');
-                if (asked && asked !== structure.slug)
+                // The stage renders under whichever portal slug its theme came from: any slug opens it.
+                if (asked && asked !== structure.slug && !stageMode)
                     return send(
                         res,
                         404,
@@ -1050,6 +1220,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     );
                 return send(res, 200, shellHtml(), MIME['.html'], { 'Content-Security-Policy': csp });
             }
+            if (stageMode && path.startsWith('/__rpf/stage') && (await stageRoute(req, res, url))) return;
             if (path === '/__rpf/api/boot') return send(res, 200, JSON.stringify(bootJson()), MIME['.json']);
             if (path === '/__rpf/events') {
                 res.writeHead(200, {
@@ -1066,7 +1237,14 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 return send(
                     res,
                     200,
-                    JSON.stringify({ ...statsJson(), staging: await staging.summary(), problems: problems() }),
+                    JSON.stringify({
+                        ...statsJson(),
+                        staging: await staging.summary(),
+                        problems: problems(),
+                        stage: stageMode
+                            ? { url: '/__rpf/stage', component: stageUid, slug: structure.slug }
+                            : undefined,
+                    }),
                     MIME['.json']
                 );
             const c = /^\/__rpf\/c\/(\d+)\/([a-z][a-z0-9_-]*)\/([a-z][a-z0-9-]*)\.js$/.exec(path);

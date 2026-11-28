@@ -5,6 +5,7 @@ import { canonicalJson, sha256 } from './normalize.ts';
 import { fetchImage, fetchSnapshot, type Snapshot } from './snapshot.ts';
 import { serialize } from './serialize.ts';
 import {
+    BASE_MARK,
     ensureForgeDir,
     formatFile,
     importPortal,
@@ -15,6 +16,7 @@ import {
     writeText,
 } from './layout.ts';
 import { instanceKey, readManifest, writeManifest, type Manifest } from './manifest.ts';
+import { localComponentIds, trackedComponents } from './tracked.ts';
 import { compareDirs, type Comparison } from './compare.ts';
 import { analyze, componentDir, fileHash, FORMATTED } from './status.ts';
 import { resync } from './resolve.ts';
@@ -31,11 +33,20 @@ import { decompose } from './units.ts';
  *   changes kept, conflicts left local with the instance copy in .forge/conflicts/; records deleted on the
  *   instance are removed locally (reported); records removed locally are restored unless keepRemoved.
  *
+ * Component workspaces (.plans/component-workspaces.md §2): `app` + `components` instead of a portal, or a folder
+ * whose manifest says `kind: "component"`. The same three modes; the files are components/ only (no portal.mjs,
+ * themes or assets), and the manifest tracks the app, the update set and the component list.
+ *
  * Never writes to the instance.
  */
 
 export interface PullArgs {
-    portal: string;
+    /** The portal (slug or sys_id). Absent: a component workspace (app + components, or the folder's manifest). */
+    portal?: string;
+    /** Component workspaces: the owning application (scope name or sys_id). */
+    app?: string;
+    /** Component workspaces: uniqueIds to add to the tracked list and pull. */
+    components?: string[];
     out?: string;
     name?: string;
     updateSet?: string;
@@ -50,6 +61,7 @@ export interface PullArgs {
 function targetDir(args: PullArgs, slug: string): string {
     if (args.out) return isAbsolute(args.out) ? args.out : resolve(args.out);
     const name = args.name || slug;
+    if (!name) throw new Error('A new component workspace needs a folder: pass name or out');
     if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`Workspace name "${name}": lowercase letters, digits and -`);
     return roots.apps ? join(roots.apps, name) : resolve(name);
 }
@@ -67,7 +79,7 @@ function pickUpdateSet(snap: Snapshot, wanted: string): { id: string; name: stri
     // details.updateSets lets a front end ask (rpforge pull prompts for one); the message is the same for all.
     throw Object.assign(
         new Error(
-            `Which update set should pushes of ${snap.portal.slug} write into? Pass updateSet: one of the in-progress sets of ${snap.portal.app.scope}: ${sets.map((s) => `"${s.name}"`).join(', ') || 'none (create one first)'}`
+            `Which update set should pushes of ${snap.portal.slug || 'these components'} write into? Pass updateSet: one of the in-progress sets of ${snap.portal.app.scope}: ${sets.map((s) => `"${s.name}"`).join(', ') || 'none (create one first)'}`
         ),
         {
             code: 'update_set_required',
@@ -78,10 +90,55 @@ function pickUpdateSet(snap: Snapshot, wanted: string): { id: string; name: stri
 
 export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<string, unknown>> {
     const started = Date.now();
-    const snap = await fetchSnapshot(client, args.portal, { budgetKb: args.budgetKb });
-    const dir = targetDir(args, snap.portal.slug);
+    // A component workspace: no portal, and an app / component list or a folder that is one already.
+    const asked = args.out
+        ? isAbsolute(args.out)
+            ? args.out
+            : resolve(args.out)
+        : args.name
+          ? targetDir(args, '')
+          : '';
+    const askedManifest = asked ? readManifest(asked) : null;
+    const componentMode =
+        !args.portal &&
+        (!!args.app || !!(args.components || []).length || (!!askedManifest && askedManifest.kind === 'component'));
+    if (!args.portal && !componentMode)
+        throw new Error('pull needs a portal, or an app and components (a component workspace)');
+    if (componentMode && askedManifest && askedManifest.kind !== 'component')
+        throw new Error(`${asked} is a portal workspace: pull components into a component workspace (another folder)`);
+    let snap: Snapshot;
+    let dir: string;
+    if (componentMode) {
+        dir = targetDir(args, '');
+        const prior0 = askedManifest ? Object.values(askedManifest.instances)[0] : undefined;
+        const app = args.app || (prior0 && prior0.app.id) || '';
+        if (!app) throw new Error('A new component workspace needs its application (app: scope name or sys_id)');
+        const wanted = trackedComponents(dir, prior0, args.components || []);
+        snap = await fetchSnapshot(client, { app, components: wanted }, { budgetKb: args.budgetKb });
+        if (snap.foreign && snap.foreign.length)
+            throw new Error(
+                `Not in ${snap.portal.app.scope}: ${snap.foreign.map((f) => `${f.uid} (${f.app})`).join(', ')}. A component workspace holds one application's components: pull those into a workspace of their own app`
+            );
+        const local = new Set(localComponentIds(dir));
+        const unknown = (args.components || []).filter((u) => (snap.missing || []).includes(u) && !local.has(u));
+        if (unknown.length)
+            throw new Error(
+                `No component ${unknown.join(', ')} on the instance (rpf new component creates one locally)`
+            );
+    } else {
+        snap = await fetchSnapshot(client, args.portal as string, { budgetKb: args.budgetKb });
+        dir = targetDir(args, snap.portal.slug);
+    }
     const key = instanceKey(snap.instance);
-    const manifest: Manifest = readManifest(dir) || { format: 1, ignore: [], images: [], instances: {} };
+    const manifest: Manifest = readManifest(dir) || {
+        format: 1,
+        ...(componentMode ? { kind: 'component' as const } : {}),
+        ignore: [],
+        images: [],
+        instances: {},
+    };
+    if (!componentMode && manifest.kind === 'component')
+        throw new Error(`${dir} is a component workspace: it holds no portal (pull the portal into another folder)`);
     const hasManifest = existsSync(join(dir, MANIFEST));
     const existing = existsSync(dir) ? listFiles(dir) : [];
     const mode = hasManifest ? 'resync' : existing.length ? 'adopt' : 'fresh';
@@ -89,14 +146,16 @@ export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<
         throw new Error(`${dir} is not empty: a fresh pull needs an empty or new folder (mode: auto adopts it)`);
     if (args.mode === 'adopt' && mode !== 'adopt') throw new Error(`${dir}: nothing to adopt (mode ${mode})`);
     const prior = manifest.instances[key];
-    if (prior && prior.portal.id !== snap.portal.id)
+    if (componentMode && prior && prior.app.id !== snap.portal.app.id)
+        throw new Error(`${dir} tracks components of ${prior.app.scope}, not ${snap.portal.app.scope}`);
+    if (!componentMode && prior && prior.portal.id !== snap.portal.id)
         throw new Error(
             `${dir} tracks portal ${prior.portal.slug} (${prior.portal.id}) on ${key}, not ${snap.portal.slug}`
         );
 
     // Settings: arguments, then the manifest, then (adopt) the local portal.mjs.
     let localPortal: any = null;
-    if (existing.includes('portal.mjs')) {
+    if (!componentMode && existing.includes('portal.mjs')) {
         try {
             localPortal = await importPortal(join(dir, 'portal.mjs'));
         } catch (e) {
@@ -144,13 +203,14 @@ export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<
                 user: snap.user,
                 schemaHash: sha256(canonicalJson(snap.schema)),
                 dependencies: s.dependencies,
+                ...(componentMode ? { components: presentComponents(dir, snap) } : {}),
             },
         });
         writeFileSync(join(forge, 'snapshot.json'), JSON.stringify(snap), 'utf8');
         return {
             mode,
             dir,
-            portal: snap.portal,
+            ...(componentMode ? { kind: 'component', app: snap.portal.app } : { portal: snap.portal }),
             updateSet,
             reactPortal: snap.reactPortal,
             ...r,
@@ -195,12 +255,15 @@ export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<
             rec.files[name] = fileHash(prefix + name, s.files.get(prefix + name)!);
     }
     const units = decompose(s.portal).units;
+    const comps = componentMode ? presentComponents(dir, snap) : [];
     for (const [k, rec] of Object.entries(s.records)) if (units.has(k)) rec.unit = units.get(k)!.hash;
 
     // The instance rendering: .forge/base/ (what status compares against), and the raw snapshot.
     rmSync(base, { recursive: true, force: true });
     for (const [p, c] of s.files) writeText(base, p, c);
     for (const [n, b] of Object.entries(images)) writeBytes(base, 'assets/' + n, b);
+    // A component workspace has no portal.mjs to show the base is there: a marker file does.
+    if (componentMode) writeText(base, BASE_MARK, 'base\n');
     writeFileSync(join(forge, 'snapshot.json'), JSON.stringify(snap), 'utf8');
 
     let comparison: Comparison | null = null;
@@ -233,7 +296,9 @@ export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<
         url: snap.instance,
         app: snap.portal.app,
         updateSet,
+        // A component workspace has no portal: empty ids keep every portal-keyed lookup harmless.
         portal: { slug: snap.portal.slug, id: snap.portal.id },
+        ...(componentMode ? { components: comps } : {}),
         reactPortal: snap.reactPortal,
         syncedAt: new Date().toISOString(),
         syncedBy: mode === 'adopt' ? 'adopt' : 'pull',
@@ -250,7 +315,9 @@ export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<
     return {
         mode,
         dir,
-        portal: snap.portal,
+        ...(componentMode
+            ? { kind: 'component', app: snap.portal.app, components: comps, usage: snap.usage }
+            : { portal: snap.portal }),
         updateSet,
         reactPortal: snap.reactPortal,
         counts: {
@@ -278,6 +345,18 @@ export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<
         differences: comparison ? brief(comparison) : undefined,
         ms: Date.now() - started,
     };
+}
+
+/**
+ * The components a component workspace tracks after a pull: the ones the instance returned plus local folders
+ * (new components not pushed yet), sorted.
+ * @param dir the workspace folder
+ * @param snap the snapshot just read
+ */
+function presentComponents(dir: string, snap: Snapshot): string[] {
+    const set = new Set<string>(snap.components.map((c) => c.uniqueId));
+    for (const u of localComponentIds(dir)) set.add(u);
+    return Array.from(set).sort();
 }
 
 function brief(c: Comparison) {

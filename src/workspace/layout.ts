@@ -42,9 +42,16 @@ export function configureWorkspace(o: Partial<WorkspaceRoots>): void {
 export const MANIFEST = 'forge.workspace.json';
 export const FORGE_DIR = '.forge';
 
-/** Never part of the workspace's own files. */
-/** Workspace files that never mirror an instance record (rpforge init writes the dotfiles). */
-export const LOCAL_ONLY = new Set(['README.md', MANIFEST, '.gitignore', '.prettierrc.json']);
+/**
+ * Marks a complete .forge/base/ of a component workspace (a portal workspace's base always has portal.mjs).
+ */
+export const BASE_MARK = '.base';
+
+/**
+ * Workspace files that never mirror an instance record (rpforge init writes the dotfiles; stage.json holds the
+ * component stage's presets, .plans/component-workspaces.md §5).
+ */
+export const LOCAL_ONLY = new Set(['README.md', MANIFEST, '.gitignore', '.prettierrc.json', 'stage.json', BASE_MARK]);
 
 /**
  * React Portal's code style (the repo's .prettierrc.json): semicolons, single quotes, 4 spaces, 120 columns, es5

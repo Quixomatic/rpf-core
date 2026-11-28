@@ -54,6 +54,14 @@ export interface SnapImage {
 
 export interface Snapshot {
     format: number;
+    /** 'component': a component workspace's snapshot (portal is then { id: '', slug: '', name: '', app }). */
+    kind?: 'component';
+    /** Component snapshots: where each component is placed (the push warning). */
+    usage?: Record<string, { portal: string; slug: string; placements: number }[]>;
+    /** Component snapshots: asked components that don't exist on the instance. */
+    missing?: string[];
+    /** Component snapshots: asked components owned by another application. */
+    foreign?: { uid: string; app: string }[];
     reactPortal: string;
     instance: string;
     user: string;
@@ -77,19 +85,29 @@ export interface SnapImageContent {
     base64: string;
 }
 
-/** Every chunk of one portal's snapshot, merged (structure from the first, components from all). */
+/** What a snapshot reads: a portal (slug or sys_id), or an application's listed components. */
+export type SnapshotTarget = string | { app: string; components: string[] };
+
+/**
+ * Every chunk of one portal's snapshot (or of a component workspace's: app + components, no portal), merged
+ * (structure from the first, components from all).
+ */
 export async function fetchSnapshot(
     client: ForgeClient,
-    portal: string,
+    target: SnapshotTarget,
     opts: { budgetKb?: number; content?: boolean } = {}
 ): Promise<Snapshot> {
+    const where =
+        typeof target === 'string'
+            ? { portal: target }
+            : { app: target.app, components: target.components.join(',') || undefined };
     let offset = 0;
     let first: any = null;
     const components: SnapComponent[] = [];
     const refs: Record<string, CompRef> = {};
     for (let guard = 0; guard < 200; guard++) {
         const chunk: any = await client.get('/workspace/snapshot', {
-            portal,
+            ...where,
             offset,
             budgetKb: opts.budgetKb,
             content: opts.content === false ? 'false' : undefined,
@@ -101,12 +119,25 @@ export async function fetchSnapshot(
         if (chunk.components.next <= offset) throw new Error('snapshot paging did not advance');
         offset = chunk.components.next;
     }
+    if (typeof target !== 'string' && !first.app)
+        throw new Error(
+            'The instance does not support component workspaces (React Portal with Forge feature "component-workspaces" needed)'
+        );
     return {
         format: first.format,
+        ...(typeof target === 'string'
+            ? {}
+            : {
+                  kind: 'component' as const,
+                  usage: first.usage || {},
+                  missing: first.missing || [],
+                  foreign: first.foreign || [],
+              }),
         reactPortal: first.reactPortal,
         instance: first.instance,
         user: first.user,
-        portal: first.portal,
+        // A component snapshot has no portal: an empty one with the app keeps portal-keyed code working.
+        portal: first.portal || { id: '', slug: '', name: '', app: first.app },
         schema: first.schema,
         records: first.records,
         theme: first.theme,
