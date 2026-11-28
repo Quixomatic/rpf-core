@@ -1,0 +1,7 @@
+{
+    "type": "object",
+    "properties": {
+        "panel": { "type": "string", "title": "Panel key", "default": "get-help" },
+        "label": { "type": "string", "title": "Label", "default": "Get help" }
+    }
+}

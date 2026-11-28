@@ -1,0 +1,11 @@
+{
+    "current": "example/greeting",
+    "components": {
+        "example/greeting": {
+            "options": { "greeting": "Welcome back" },
+            "params": {},
+            "mode": "light",
+            "width": "phone"
+        }
+    }
+}

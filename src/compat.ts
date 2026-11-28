@@ -19,6 +19,45 @@ export interface Compat {
     message: string;
 }
 
+/**
+ * Compares two dotted versions numerically (`1.73.10` > `1.73.9`); missing parts count as 0, a pre-release or build
+ * suffix is ignored.
+ * @param a a version
+ * @param b another version
+ * @returns negative when a < b, 0 when equal, positive when a > b
+ */
+export function compareVersions(a: string, b: string): number {
+    const parts = (v: string) =>
+        String(v || '')
+            .replace(/^v/, '')
+            .split(/[-+]/)[0]
+            .split('.')
+            .map((x) => parseInt(x, 10) || 0);
+    const x = parts(a);
+    const y = parts(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+        const d = (x[i] || 0) - (y[i] || 0);
+        if (d) return d;
+    }
+    return 0;
+}
+
+/**
+ * Whether a version satisfies a minimum requirement such as `>=1.73.0` (the only form examples declare; a bare
+ * version means the same). An unknown version (empty) is treated as satisfying it: the caller can't tell, so it
+ * doesn't refuse.
+ * @param version the instance's version ('' = unknown)
+ * @param range `>=x.y.z` or `x.y.z`
+ * @returns true when the version meets it or is unknown
+ */
+export function meetsVersion(version: string, range: string): boolean {
+    if (!version || !range) return true;
+    const min = String(range)
+        .trim()
+        .replace(/^>=\s*/, '');
+    return compareVersions(version, min) >= 0;
+}
+
 export function checkForgeApi(status: any, range: { min: number; max: number } = FORGE_API): Compat {
     const raw = status && status.forgeApi;
     const level = typeof raw === 'number' ? raw : /^\d+$/.test(String(raw || '')) ? parseInt(String(raw), 10) : null;

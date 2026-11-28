@@ -1,0 +1,14 @@
+{
+    "name": "Notice banner",
+    "kind": "widget",
+    "description": "A notice whose text, tone, icon, accent color, link and dismiss button are placement options",
+    "placeable": true,
+    "tailwind": true,
+    "defaults": {
+        "title": "Heads up",
+        "message": "Scheduled maintenance this Saturday from 08:00 to 10:00.",
+        "tone": "info",
+        "icon": "info",
+        "dismissible": false
+    }
+}

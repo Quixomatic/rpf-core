@@ -1,0 +1,159 @@
+{
+    "format": 1,
+    "examples": [
+        {
+            "id": "widget-server-user",
+            "title": "Widget with a server script: the signed-in user",
+            "teaches": "server.js reads sys_user with GlideRecordSecure; useServer with a pending state; on-load",
+            "kind": "widget",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "main": "components/@example/user-card",
+            "files": [
+                "README.md",
+                "components/@example/user-card/component.json",
+                "components/@example/user-card/main.tsx",
+                "components/@example/user-card/options.schema.json",
+                "components/@example/user-card/server.js"
+            ]
+        },
+        {
+            "id": "widget-options",
+            "title": "Widget options: schema, defaults and the options prop",
+            "teaches": "options.schema.json (textarea, enum + x-presets, color + x-css-var), defaults",
+            "kind": "widget",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "main": "components/@example/notice-banner",
+            "files": [
+                "README.md",
+                "components/@example/notice-banner/component.json",
+                "components/@example/notice-banner/main.tsx",
+                "components/@example/notice-banner/options.schema.json"
+            ]
+        },
+        {
+            "id": "primitive-and-utility",
+            "title": "A primitive and a utility, imported by a widget",
+            "teaches": "a primitive (named exports + preview) and a utility (hooks) imported by a widget",
+            "kind": "multi",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "files": [
+                "README.md",
+                "components/@example/number-format/component.json",
+                "components/@example/number-format/main.tsx",
+                "components/@example/stat-tile/component.json",
+                "components/@example/stat-tile/main.tsx",
+                "components/@example/work-summary/component.json",
+                "components/@example/work-summary/main.tsx",
+                "components/@example/work-summary/options.schema.json",
+                "components/@example/work-summary/server.js"
+            ]
+        },
+        {
+            "id": "header-slot-widget",
+            "title": "A widget that renders into the shell's header slots",
+            "teaches": "HeaderSlot (utilities:app/header-slots) into the shell header; RegionPortal vs slots",
+            "kind": "widget",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "main": "components/@example/page-actions",
+            "files": [
+                "README.md",
+                "components/@example/page-actions/component.json",
+                "components/@example/page-actions/main.tsx",
+                "components/@example/page-actions/options.schema.json"
+            ]
+        },
+        {
+            "id": "layout-regions",
+            "title": "A bespoke layout: seven regions, a side panel region, CSS-only options",
+            "teaches": "regions + acceptsContributions, <Region>, <SidePanelRegion>, CSS-only options, phone collapse",
+            "kind": "layout",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "main": "components/@example/workspace-shell",
+            "files": [
+                "README.md",
+                "components/@example/workspace-shell/component.json",
+                "components/@example/workspace-shell/main.tsx",
+                "components/@example/workspace-shell/options.schema.json",
+                "components/@example/workspace-shell/styles.css"
+            ]
+        },
+        {
+            "id": "portal-list-page",
+            "title": "A list page in portal.mjs",
+            "teaches": "a page placing app/list-view (table, fixedQuery, columns, recordPage), a menu item",
+            "kind": "portal",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "files": ["README.md", "portal.mjs"]
+        },
+        {
+            "id": "portal-record-page",
+            "title": "A record page: header, form, tabs, related lists, side panels and a variant",
+            "teaches": "record-header / record-tabs / record-form, a table variant with a split, record panels",
+            "kind": "portal",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "files": ["README.md", "portal.mjs"]
+        },
+        {
+            "id": "side-panel",
+            "title": "A side panel with its own placements, opened from a page",
+            "teaches": "panels in portal.mjs, a menu item { panel }, useSidePanel().toggle",
+            "kind": "portal",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "files": [
+                "README.md",
+                "components/@example/help-button/component.json",
+                "components/@example/help-button/main.tsx",
+                "components/@example/help-button/options.schema.json",
+                "portal.mjs"
+            ]
+        },
+        {
+            "id": "theme",
+            "title": "A theme: theme.json, tokens.json and theme.css",
+            "teaches": "themes/<key>/ files: light + dark OKLCH tokens, base CSS in theme.css",
+            "kind": "theme",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "files": [
+                "README.md",
+                "themes/teal-harbor/theme.css",
+                "themes/teal-harbor/theme.json",
+                "themes/teal-harbor/tokens.json"
+            ]
+        },
+        {
+            "id": "component-workspace",
+            "title": "A component workspace",
+            "teaches": "forge.workspace.json kind component, stage.json presets, the stage loop",
+            "kind": "workspace",
+            "requires": {
+                "reactPortal": ">=1.73.0"
+            },
+            "files": [
+                "README.md",
+                "components/@example/greeting/component.json",
+                "components/@example/greeting/main.tsx",
+                "components/@example/greeting/options.schema.json",
+                "forge.workspace.json",
+                "stage.json"
+            ]
+        }
+    ]
+}

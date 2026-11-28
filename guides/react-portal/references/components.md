@@ -1,8 +1,42 @@
 # Components
 
 Every piece of portal code is a component record, compiled on the instance. In a workspace each one is a folder,
-`components/@<ns>/<key>/`. Scaffold new ones with `rpforge new component acme/order-card --kind widget`;
-`rpforge check` compiles them on the instance without saving; `rpforge push` creates them.
+`components/@<ns>/<key>/`. Scaffold new ones with `rpforge new component acme/order-card --kind widget` (MCP:
+`scaffold_component`), never from a blank file: every kind starts with all its files. `--from <example>` starts from
+one of rpf's examples (`rpforge examples`). `rpforge check` compiles them on the instance without saving;
+`rpforge push` creates them.
+
+## The anatomy card
+
+- **Files** (`components/@<ns>/<key>/`): `main.tsx` (default export = the component; primitives and utilities export
+  named pieces), `server.js` (optional), `options.schema.json` (with `defaults` in `component.json`), `styles.css`
+  (optional), `component.json`. A new widget gets all five; layouts get `styles.css` for their CSS-only options.
+- **`component.json`**: `name`, `kind` (widget, primitive, block, layout, utility), `description`, `placeable`
+  (widgets), `serverMode` (`on-load` or `on-demand`; absent = none, and `server.js` never runs), `regions` (layouts
+  and blocks: `{ name, acceptsContributions }`), `defaults`, `tailwind`. The workspace file says `serverMode`; the
+  record field (and the docs about records) say `server_mode`, likewise `options_schema_json`, `default_options_json`,
+  `regions_json`.
+- **`server.js`**: an IIFE that fills `data` (empty on every call) from `input` (the client call's input, untrusted)
+  and `options`. URL params: `$sp.getParameter('sys_id')`; the user: `gs.getUserID()`, `$sp.getUser()`. Read with
+  `GlideRecordSecure` (the visitor's ACLs), `canWrite()` before writing. Runs in the component app's scope. Limits:
+  no array spread (`concat`, loops), test arrays with `arr && arr.length`, ES5 only in compatibility-mode apps, sealed
+  `globalThis`, Promise callbacks run after the script, no `gs.sleep`.
+- **Client**: `const { data, pending, error, server } = useServer()` from `@portal/runtime`. `data` is undefined until
+  a result arrives: with `on-load`, `pending` is true until the page's initialize result; with `on-demand`, nothing
+  runs until `server.refresh()`, `server.get(input)` (returns data, keeps local) or `server.update(input)` (replaces
+  data). Plain table reads: `useRecord`, `useTableQuery`; the user: `useUser()`.
+- **Props**: widgets `{ options, instanceId }`; layouts `{ options }` and render `<Region name="…" />` plus
+  `<SidePanelRegion>`; blocks call `useBlock()` (spread `rootProps`) and render `<Region>`.
+- **Imports**: `components:<kit>` (host kit: card, button, dialog, …), `components:app/<key>` and
+  `utilities:app/<key>` (React Portal's record primitives), `components:<ns>/<key>`, `@portal/runtime`, relative
+  files. No npm packages. Check each with `lookup_api` (CLI: `rpforge api <module>`) before importing. Never name a local
+  `exports`, `module` or `require`. Inline and SVG styles use `var(--card)`, never `var(--color-*)`. Prettier:
+  semicolons, single quotes, 4 spaces, 120 columns.
+- **Preview**: in a component workspace, on the stage: `dev_stage { component, options }`, then `dev_open` route
+  `stage` with a screenshot (CLI: `rpforge dev`, `/__rpf/stage`). In a portal workspace, place it and `dev_open` the
+  page. Then `workspace_check` (CLI: `rpforge check`).
+- **Depth**: `authoring/server-script`, `authoring/client-script`, `runtime-api/server-calls`, `authoring/options`,
+  `authoring/regions` (`read_doc`; CLI: `rpforge docs read <path>`).
 
 ## Kinds
 

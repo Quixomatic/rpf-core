@@ -1,0 +1,8 @@
+{
+    "name": "Page actions",
+    "kind": "widget",
+    "description": "Puts a page's primary action (and an optional note) into the shell header's slots",
+    "placeable": true,
+    "tailwind": true,
+    "defaults": { "label": "New request", "icon": "plus", "page": "catalog" }
+}

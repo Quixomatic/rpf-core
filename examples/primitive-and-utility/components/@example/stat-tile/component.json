@@ -1,0 +1,6 @@
+{
+    "name": "Stat tile",
+    "kind": "primitive",
+    "description": "A labeled number with an optional hint, for KPI rows",
+    "tailwind": true
+}

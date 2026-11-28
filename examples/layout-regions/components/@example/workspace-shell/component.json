@@ -1,0 +1,22 @@
+{
+    "name": "Workspace shell",
+    "kind": "layout",
+    "description": "A layout with a sidebar, a quick-actions rail, a header, two sub-headers, main, a footer and side panels",
+    "tailwind": false,
+    "regions": [
+        { "name": "sidebar", "acceptsContributions": true },
+        { "name": "rail", "acceptsContributions": true },
+        { "name": "header", "acceptsContributions": true },
+        { "name": "subheader", "acceptsContributions": true },
+        { "name": "subsubheader", "acceptsContributions": true },
+        { "name": "main", "acceptsContributions": false },
+        { "name": "footer", "acceptsContributions": true }
+    ],
+    "defaults": {
+        "sidebar": "expanded",
+        "rail": "shown",
+        "subsubheader": "shown",
+        "contentPadding": "md",
+        "sidePanel": "push"
+    }
+}

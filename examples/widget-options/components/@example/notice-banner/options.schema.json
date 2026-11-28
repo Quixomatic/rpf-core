@@ -1,0 +1,24 @@
+{
+    "type": "object",
+    "properties": {
+        "title": { "type": "string", "title": "Title" },
+        "message": { "type": "string", "title": "Message", "format": "textarea" },
+        "tone": {
+            "type": "string",
+            "title": "Tone",
+            "enum": ["info", "success", "warning"],
+            "default": "info",
+            "x-presets": ["info", "success", "warning"]
+        },
+        "icon": { "type": "string", "title": "Icon (Lucide name)", "default": "info" },
+        "accent": {
+            "type": "string",
+            "title": "Accent color",
+            "format": "color",
+            "x-css-var": "--example-notice-accent"
+        },
+        "linkLabel": { "type": "string", "title": "Link label" },
+        "linkPage": { "type": "string", "title": "Link to page (route)" },
+        "dismissible": { "type": "boolean", "title": "Can be dismissed", "default": false }
+    }
+}

@@ -1,0 +1,6 @@
+{
+    "name": "Number format",
+    "kind": "utility",
+    "description": "Compact number formatting in the user's language",
+    "tailwind": false
+}

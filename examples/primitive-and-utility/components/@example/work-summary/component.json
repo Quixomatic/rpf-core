@@ -1,0 +1,9 @@
+{
+    "name": "Work summary",
+    "kind": "widget",
+    "description": "KPI tiles for the signed-in user's open work, built from the stat-tile primitive and number-format utility",
+    "placeable": true,
+    "serverMode": "on-load",
+    "tailwind": true,
+    "defaults": { "title": "My work" }
+}

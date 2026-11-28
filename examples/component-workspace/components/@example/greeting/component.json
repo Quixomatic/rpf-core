@@ -1,0 +1,8 @@
+{
+    "name": "Greeting",
+    "kind": "widget",
+    "description": "Greets the signed-in user by first name",
+    "placeable": true,
+    "tailwind": true,
+    "defaults": { "greeting": "Hello" }
+}

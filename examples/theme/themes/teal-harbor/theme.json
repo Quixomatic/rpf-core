@@ -1,0 +1,8 @@
+{
+    "key": "teal-harbor",
+    "name": "Teal Harbor",
+    "source": "custom",
+    "order": 100,
+    "active": true,
+    "description": "A calm teal theme with tinted neutrals, light and dark"
+}

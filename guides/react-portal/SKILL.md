@@ -21,6 +21,10 @@ Read the reference pages when the task needs them:
 
 ## Ground rules
 
+- **Step 0: orient.** Before anything else run `rpforge orient` (MCP: the `orientation` tool) and read every doc its
+  reading list names for the task. It returns the hard rules, the workspace, the instance's React Portal version and
+  features, the component anatomy card, the examples index and a catalog summary. `rpforge orient --topic <id>`
+  expands one block (`anatomy`, `catalog`, `examples`, `rules`, …).
 - **Drafts only. Never publish.** rpforge has no publish command. New portals are inactive drafts; a person with the
   publish capability publishes in Studio (Portals activity). Don't try to set `active: true` on a portal.
 - **Never delete.** Pushes never delete records. To remove a page, placement, panel, variant or menu item, keep it in
@@ -92,7 +96,9 @@ for `rpforge resolve`. A pull never writes to the instance.
 1. **Look before you build.** Reuse what exists (see "Look it up live" below).
 2. **Edit files.** `portal.mjs` for structure, `components/@<ns>/<key>/` for code, `themes/<key>/` for the theme. New
    component: `rpforge new component acme/order-card --kind widget` (kinds: widget, primitive, block, layout,
-   utility).
+   utility; a widget comes with `server.js`, `options.schema.json`, `styles.css` and `serverMode: "on-demand"`), or
+   start from an example: `rpforge new component acme/user-card --from widget-server-user`. `rpforge examples`
+   lists them (`rpforge examples show <id>` prints one).
 3. **`rpforge status`**: local changes, instance changes made meanwhile (who and when), conflicts, untracked files.
    `rpforge diff page:home` shows one entry; `rpforge diff --against instance` compares with the instance now.
 4. **`rpforge check`**: Prettier, a lint for the hard rules, the instance compiling every changed component (nothing

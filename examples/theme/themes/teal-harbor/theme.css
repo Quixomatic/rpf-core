@@ -1,0 +1,11 @@
+/*
+ * Portal-wide base CSS for the Teal Harbor theme, loaded before everything else. Only base elements (body text,
+ * links, selection): component styling belongs in components. Tokens are var(--primary) etc.; there are no
+ * --color-* variables at runtime.
+ */
+a {
+    text-underline-offset: 0.2em;
+}
+::selection {
+    background: color-mix(in oklch, var(--primary) 25%, transparent);
+}

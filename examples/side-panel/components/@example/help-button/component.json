@@ -1,0 +1,8 @@
+{
+    "name": "Help button",
+    "kind": "widget",
+    "description": "Opens or closes a side panel from a page",
+    "placeable": true,
+    "tailwind": true,
+    "defaults": { "panel": "get-help", "label": "Get help" }
+}

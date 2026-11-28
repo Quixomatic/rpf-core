@@ -1,0 +1,30 @@
+{
+    "type": "object",
+    "properties": {
+        "sidebar": {
+            "type": "string",
+            "title": "Sidebar",
+            "enum": ["expanded", "collapsed"],
+            "default": "expanded"
+        },
+        "rail": { "type": "string", "title": "Quick-actions rail", "enum": ["shown", "hidden"], "default": "shown" },
+        "subsubheader": {
+            "type": "string",
+            "title": "Page tabs row",
+            "enum": ["shown", "hidden"],
+            "default": "shown"
+        },
+        "contentPadding": {
+            "type": "string",
+            "title": "Content padding",
+            "enum": ["none", "sm", "md", "lg"],
+            "default": "md"
+        },
+        "sidePanel": {
+            "type": "string",
+            "title": "Side panels",
+            "enum": ["push", "overlay"],
+            "default": "push"
+        }
+    }
+}

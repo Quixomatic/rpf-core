@@ -1,0 +1,9 @@
+{
+    "type": "object",
+    "properties": {
+        "label": { "type": "string", "title": "Button label", "default": "New request" },
+        "icon": { "type": "string", "title": "Icon (Lucide name)", "default": "plus" },
+        "page": { "type": "string", "title": "Opens page (route)", "default": "catalog" },
+        "note": { "type": "string", "title": "Note in the header's center" }
+    }
+}

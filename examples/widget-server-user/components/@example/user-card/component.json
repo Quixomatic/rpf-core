@@ -1,0 +1,9 @@
+{
+    "name": "User card",
+    "kind": "widget",
+    "description": "The signed-in user's name, title, department and email, read on the server with their own ACLs",
+    "placeable": true,
+    "serverMode": "on-load",
+    "tailwind": true,
+    "defaults": { "showEmail": true }
+}

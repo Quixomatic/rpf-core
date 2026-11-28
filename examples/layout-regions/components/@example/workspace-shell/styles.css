@@ -1,0 +1,85 @@
+/*
+ * Structure only: the widgets in each region own their look (height, borders, background). main is the only
+ * scroller. Theme colors are var(--…) tokens; there are no --color-* variables at runtime.
+ */
+.ws-shell {
+    display: grid;
+    grid-template-columns: 16rem 3.5rem minmax(0, 1fr);
+    height: 100dvh;
+    background: var(--background);
+    color: var(--foreground);
+}
+.ws-shell[data-sidebar='collapsed'] {
+    grid-template-columns: 4rem 3.5rem minmax(0, 1fr);
+}
+.ws-shell[data-rail='hidden'] {
+    grid-template-columns: 16rem 0 minmax(0, 1fr);
+}
+.ws-shell[data-sidebar='collapsed'][data-rail='hidden'] {
+    grid-template-columns: 4rem 0 minmax(0, 1fr);
+}
+.ws-shell[data-rail='hidden'] .ws-shell__rail {
+    display: none;
+}
+.ws-shell__sidebar {
+    min-height: 0;
+    overflow: auto;
+    border-right: 1px solid var(--border);
+    background: var(--sidebar);
+}
+.ws-shell__rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    padding-block: 0.75rem;
+    border-right: 1px solid var(--border);
+}
+.ws-shell__column {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+.ws-shell__subsubheader {
+    border-bottom: 1px solid var(--border);
+}
+.ws-shell[data-subsubheader='hidden'] .ws-shell__subsubheader {
+    display: none;
+}
+.ws-shell__stage {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+.ws-shell__main {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+}
+.ws-shell[data-pad='none'] .ws-shell__content {
+    padding: 0;
+}
+.ws-shell[data-pad='sm'] .ws-shell__content {
+    padding: 0.75rem;
+}
+.ws-shell[data-pad='md'] .ws-shell__content {
+    padding: 1.5rem;
+}
+.ws-shell[data-pad='lg'] .ws-shell__content {
+    padding: 2.5rem;
+}
+
+/* Phones: one column; the sidebar and the rail collapse (a header widget can open the sidebar as a sheet). */
+@media (max-width: 767px) {
+    .ws-shell,
+    .ws-shell[data-sidebar='collapsed'],
+    .ws-shell[data-rail='hidden'],
+    .ws-shell[data-sidebar='collapsed'][data-rail='hidden'] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .ws-shell__sidebar,
+    .ws-shell__rail {
+        display: none;
+    }
+}
