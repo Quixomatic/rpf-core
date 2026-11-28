@@ -54,6 +54,11 @@ export interface DevServerOptions {
     newKey?: boolean;
     /** Progress lines (stderr). */
     log: (line: string) => void;
+    /**
+     * Origins allowed to show the portal in a frame (`frame-ancestors`), besides this server itself: `rpf forge`
+     * passes its own origin for the Preview tab. Unset: only this server may frame its pages.
+     */
+    frameAncestors?: string[];
 }
 
 export interface DevServer {
@@ -153,6 +158,9 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             : randomBytes(32).toString('hex');
     const library = new Library(o.client, join(forgeDir, 'dev', 'lib'));
 
+    // The page's CSP, with who may frame it: this server, plus Forge's origin when Forge runs the server.
+    const ancestors = (o.frameAncestors || []).filter((x) => /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(x));
+    const csp = `${CSP}; frame-ancestors 'self'${ancestors.map((a) => ' ' + a).join('')}`;
     let structure: Structure = await readStructure(o.dir, ids);
     let wsComponents: Map<string, WorkspaceComponent> = workspaceComponents(o.dir);
     // Server scripts that aren't on the instance (changed or new) run staged (D5, §8).
@@ -979,7 +987,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                         `<!doctype html><meta charset="utf-8"><title>rpf dev</title><body style="font:15px system-ui;max-width:640px;margin:60px auto;line-height:1.5"><h2>rpf dev: this server serves "${escapeHtml(structure.slug)}"</h2><p>The portal <code>${escapeHtml(asked)}</code> isn't in this workspace (${escapeHtml(structure.name)}). Each <code>rpf dev</code> server previews its own workspace's portal: run <code>rpf dev</code> in the workspace of <code>${escapeHtml(asked)}</code>, or <code>rpf pull</code> it into one first.</p><p><a href="/x/312987/portal/site/${encodeURIComponent(structure.slug)}">Open ${escapeHtml(structure.name)}</a></p></body>`,
                         MIME['.html']
                     );
-                return send(res, 200, shellHtml(), MIME['.html'], { 'Content-Security-Policy': CSP });
+                return send(res, 200, shellHtml(), MIME['.html'], { 'Content-Security-Policy': csp });
             }
             if (path === '/__rpf/api/boot') return send(res, 200, JSON.stringify(bootJson()), MIME['.json']);
             if (path === '/__rpf/events') {
