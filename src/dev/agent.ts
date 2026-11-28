@@ -321,6 +321,67 @@ const FIND = `
     return null;
 }`;
 
+/** One element DevPage.locate found, with whether a user could see it. */
+export interface LocatedElement {
+    /** Tag and the first classes, e.g. `p.text-muted-foreground`. */
+    element: string;
+    /** Its text, trimmed to 160 characters. */
+    text: string;
+    /** Rendered, non-empty, not transparent, not clipped away and at least partly inside the viewport. */
+    visible: boolean;
+    /** Viewport rectangle, rounded (x, y, width, height). */
+    rect: { x: number; y: number; width: number; height: number };
+    /** Why it can't be seen, and the element responsible (itself or an ancestor across shadow roots). */
+    hiddenBy?: { element: string; reason: string };
+}
+
+/**
+ * Finds elements by `text=<text>` (the smallest elements whose text contains it, hidden ones included) or a CSS
+ * selector, across open shadow roots, and reports each one's visibility: the text being in the DOM is not proof a
+ * user can see it (a `display: none` banner still has its text). Expression body evaluated in the page.
+ */
+const LOCATE = `
+(sel, max) => {
+    const all = [];
+    const walk = (root) => { for (const el of root.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
+    walk(document);
+    const describe = (el) => el.tagName.toLowerCase() + [...el.classList].slice(0, 3).map((c) => '.' + c).join('');
+    // Parent across shadow boundaries (a shadow root's host) and slots.
+    const up = (el) => el.assignedSlot || el.parentElement || (el.parentNode && el.parentNode.host) || null;
+    let hits;
+    if (sel.startsWith('text=')) {
+        const t = sel.slice(5).trim().toLowerCase();
+        const has = all.filter((el) => (el.textContent || '').toLowerCase().includes(t) && !['SCRIPT', 'STYLE', 'TEMPLATE'].includes(el.tagName));
+        hits = has.filter((el) => !has.some((o) => o !== el && el.contains(o)));
+    } else hits = all.filter((el) => el.matches && el.matches(sel));
+    const vw = innerWidth, vh = innerHeight;
+    return hits.slice(0, max).map((el) => {
+        const r = el.getBoundingClientRect();
+        let hiddenBy = null;
+        for (let n = el; n && n.nodeType === 1 && !hiddenBy; n = up(n)) {
+            const s = getComputedStyle(n);
+            if (s.display === 'none') hiddenBy = { element: describe(n), reason: 'display: none' };
+            else if (s.visibility === 'hidden' || s.visibility === 'collapse') hiddenBy = { element: describe(n), reason: 'visibility: ' + s.visibility };
+            else if (Number(s.opacity) === 0) hiddenBy = { element: describe(n), reason: 'opacity: 0' };
+            else if (s.contentVisibility === 'hidden') hiddenBy = { element: describe(n), reason: 'content-visibility: hidden' };
+            else if (n !== el && /hidden|clip/.test(s.overflow)) {
+                const p = n.getBoundingClientRect();
+                if (p.width === 0 || p.height === 0 || r.right <= p.left || r.left >= p.right || r.bottom <= p.top || r.top >= p.bottom)
+                    hiddenBy = { element: describe(n), reason: 'clipped by overflow' };
+            }
+        }
+        if (!hiddenBy && (r.width === 0 || r.height === 0)) hiddenBy = { element: describe(el), reason: 'zero size' };
+        if (!hiddenBy && (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh)) hiddenBy = { element: describe(el), reason: 'outside the viewport (scroll to it)' };
+        return {
+            element: describe(el),
+            text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
+            visible: !hiddenBy,
+            rect: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+            ...(hiddenBy ? { hiddenBy } : {}),
+        };
+    });
+}`;
+
 /** Ring buffer push. */
 function keep<T>(list: T[], v: T, max = 300): void {
     list.push(v);
@@ -470,6 +531,17 @@ export class DevPage {
             };
         })()`);
         return { ...data, readOnly: this.readOnly };
+    }
+
+    /**
+     * Elements matching `text=<text>` or a CSS selector, across open shadow roots (where the portal renders, so
+     * `document.querySelector` misses it), each with whether a user could see it and, if not, why.
+     * @param selector `text=<text>` or a CSS selector
+     * @param max the most elements to return (default 10)
+     * @returns the matches in document order
+     */
+    async locate(selector: string, max = 10): Promise<LocatedElement[]> {
+        return (await this.evaluate(`(${LOCATE})(${JSON.stringify(selector)}, ${Math.max(1, Math.floor(max))})`)) || [];
     }
 
     /** The center of the element a selector finds (scrolled into view), or an error naming the selector. */
