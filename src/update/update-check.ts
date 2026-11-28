@@ -1,5 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import {
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    unlinkSync,
+    writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join, sep } from 'node:path';
 
 /**
  * The CLI's update check (.plans/rpf-dev-and-forge.md §11): a cached, once-a-day look at the npm registry's
@@ -233,4 +242,165 @@ export function detectInstaller(entry: string, userAgent?: string): Installer {
 /** The one-line notice (no color; the caller styles it). */
 export function noticeText(current: string, latest: string, installer: Installer): string {
     return `rpf ${latest} is available (you have ${current}): run \`rpf update\` (${installCommand(installer).text})`;
+}
+
+/* ---------------- Updating while rpf runs ---------------- */
+
+/**
+ * The installed package's root folder for an entry script (the folder whose package.json is @quixomatic/rpf), or ''
+ * when the script isn't inside a global install (a source checkout).
+ * @param entry the running CLI script (process.argv[1])
+ */
+export function installRoot(entry: string): string {
+    let dir = dirname(entry || '.');
+    for (let i = 0; i < 6; i++) {
+        try {
+            const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+            if (pkg?.name === PACKAGE_NAME) {
+                // Only an installed copy: <...>/node_modules/@quixomatic/rpf.
+                const scope = dirname(dir);
+                return basename(scope) === '@quixomatic' && basename(dirname(scope)) === 'node_modules' ? dir : '';
+            }
+        } catch {
+            // No package.json here: keep walking up.
+        }
+        const up = dirname(dir);
+        if (up === dir) break;
+        dir = up;
+    }
+    return '';
+}
+
+/** npm's move-aside folder for the old copy during an update (`.rpf-<random>` next to the package). */
+const LEFTOVER = /^\.rpf-[A-Za-z0-9]{4,}$/;
+
+/**
+ * Removes what an earlier update left behind: npm moves the old copy aside as `.rpf-<random>` and deletes it after
+ * installing, but on Windows a file another process still has open (esbuild.exe, a native addon a running rpf
+ * loaded) can't be deleted, so the folder stays. Best effort: whatever is still in use is kept for the next sweep.
+ * @param root the installed package folder (installRoot); '' does nothing
+ * @returns the folders removed and the ones that are still (partly) in use
+ */
+export function sweepLeftovers(root: string): { removed: string[]; kept: string[] } {
+    const out = { removed: [] as string[], kept: [] as string[] };
+    if (!root) return out;
+    const scope = dirname(root);
+    let names: string[] = [];
+    try {
+        names = readdirSync(scope);
+    } catch {
+        return out;
+    }
+    for (const name of names) {
+        if (!LEFTOVER.test(name)) continue;
+        const dir = join(scope, name);
+        try {
+            rmSync(dir, { recursive: true, force: true, maxRetries: 2 });
+            out.removed.push(dir);
+        } catch {
+            out.kept.push(dir);
+        }
+    }
+    return out;
+}
+
+/** A long-running rpf process (forge, dev, mcp), as recorded in the rpf home while it runs. */
+export interface RunningRpf {
+    pid: number;
+    command: string;
+    /** Its install folder (installRoot), '' for a source checkout. */
+    root: string;
+    startedAt: string;
+}
+
+/** The folder of running-process records. */
+function runningDir(home: string): string {
+    return join(home, 'running');
+}
+
+/**
+ * Records this process as a running rpf until it exits, so `rpf update` (and Forge's updater) can say what still
+ * holds the install's files.
+ * @param home the rpf config dir
+ * @param command the long-running command (forge, dev, mcp)
+ * @param root this process's install folder (installRoot)
+ */
+export function markRunning(home: string, command: string, root: string): void {
+    const file = join(runningDir(home), `${process.pid}.json`);
+    try {
+        mkdirSync(runningDir(home), { recursive: true });
+        const rec: RunningRpf = { pid: process.pid, command, root, startedAt: new Date().toISOString() };
+        writeFileSync(file, JSON.stringify(rec) + '\n');
+    } catch {
+        // A read-only home only costs the warning.
+        return;
+    }
+    process.once('exit', () => {
+        try {
+            unlinkSync(file);
+        } catch {
+            // Already gone.
+        }
+    });
+}
+
+/** True when a process with this pid exists (signal 0 only checks; EPERM means it exists but isn't ours). */
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (e) {
+        return (e as NodeJS.ErrnoException).code === 'EPERM';
+    }
+}
+
+/**
+ * The other rpf processes running from an install. Records of processes that are gone (killed before their exit
+ * handler ran) are deleted on the way.
+ * @param home the rpf config dir
+ * @param root the install folder to match ('' matches none)
+ * @param isAlive pid check (injected in tests)
+ */
+export function listRunning(home: string, root: string, isAlive: (pid: number) => boolean = alive): RunningRpf[] {
+    const out: RunningRpf[] = [];
+    let names: string[] = [];
+    try {
+        names = readdirSync(runningDir(home));
+    } catch {
+        return out;
+    }
+    for (const name of names) {
+        const file = join(runningDir(home), name);
+        let rec: RunningRpf;
+        try {
+            rec = JSON.parse(readFileSync(file, 'utf8'));
+        } catch {
+            continue;
+        }
+        if (!rec || typeof rec.pid !== 'number' || rec.pid === process.pid) continue;
+        if (!isAlive(rec.pid)) {
+            try {
+                unlinkSync(file);
+            } catch {
+                // Someone else cleaned it.
+            }
+            continue;
+        }
+        if (root && rec.root === root) out.push(rec);
+    }
+    return out;
+}
+
+/**
+ * The warning `rpf update` prints when rpf processes from the same install are running.
+ * @param running the processes (listRunning)
+ * @param platform process.platform
+ * @returns the warning, '' when none run
+ */
+export function runningWarning(running: RunningRpf[], platform: string): string {
+    if (!running.length) return '';
+    const list = running.map((r) => `rpf ${r.command} (pid ${r.pid})`).join(', ');
+    return platform === 'win32'
+        ? `Still running from this install: ${list}. Windows keeps their files open, so npm may leave a .rpf-* folder behind. Stop them first, or run rpf update again after they stop to clean it up.`
+        : `Still running from this install: ${list}. They keep the old version until you restart them.`;
 }

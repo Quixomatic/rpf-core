@@ -71,6 +71,18 @@ async function esbuild(): Promise<any> {
     return esbuildMod;
 }
 
+/**
+ * Stops esbuild's service process if it was started (the next compile starts it again). An update calls this
+ * first: on Windows the running esbuild.exe can't be deleted, which leaves npm's old copy behind.
+ */
+export async function stopEsbuild(): Promise<void> {
+    try {
+        await esbuildMod?.stop?.();
+    } catch {
+        // Already stopped.
+    }
+}
+
 /** Characters that end a candidate outside square brackets: quotes, backtick, braces, angle brackets, = ; \ */
 const BREAKS = '"\'`{}<>=;\\';
 
