@@ -72,6 +72,11 @@ export interface PushArgs {
     reprocess?: boolean;
     chunkKb?: number;
     chunkComponents?: number;
+    /**
+     * Progress of a real push, for UIs (rpf forge's push dialog): called before each chunk is written and once when
+     * every chunk is written. Never called for dry runs. Errors it throws are ignored.
+     */
+    onProgress?: (p: { phase: 'chunk' | 'finishing'; chunk: number; of: number }) => void;
 }
 
 const DEFAULT_CHUNK_KB = 900;
@@ -1054,7 +1059,15 @@ async function realPush(
     savePending();
 
     const results: unknown[] = [];
+    const progress = (phase: 'chunk' | 'finishing', chunk: number) => {
+        try {
+            args.onProgress?.({ phase, chunk, of: bodies.length });
+        } catch {
+            // A UI callback never stops a push.
+        }
+    };
     for (let i = 0; i < bodies.length; i++) {
+        progress('chunk', i + 1);
         try {
             const res: any = await client.post('/write/apply_workspace', {
                 ...bodies[i],
@@ -1105,6 +1118,7 @@ async function realPush(
     writePending(dir, null);
     rmSync(ow, { recursive: true, force: true });
     rmSync(f, { force: true });
+    progress('finishing', bodies.length);
 
     // The base moves to the instance for everything the push wrote (and anything else that converged).
     const a = await analyze(dir, client, { full: true });
