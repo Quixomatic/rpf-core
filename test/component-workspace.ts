@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { pull } from '../src/workspace/pull.ts';
 import { analyze, report } from '../src/workspace/status.ts';
 import { dryRunPush } from '../src/workspace/push.ts';
+import { applyOps } from '../src/workspace/resolve.ts';
 import { readManifest, writeManifest, isComponentManifest, type Manifest } from '../src/workspace/manifest.ts';
 import { configureWorkspace } from '../src/workspace/layout.ts';
 import { localComponentIds, trackedComponents } from '../src/workspace/tracked.ts';
@@ -301,6 +302,33 @@ try {
     ok(
         'instance change seen',
         inS.includes('components/@acme/card/main.tsx'),
+        a.entries.filter((e) => e.state !== 'clean')
+    );
+
+    /* ---------- converged → rebased (what a push does after writing) ---------- */
+    const pushed = 'export default function Card() {\n    return <div>pushed</div>;\n}\n';
+    writeFileSync(join(dir, 'components/@acme/card/main.tsx'), pushed);
+    state.comps[0] = comp('acme/card', 1, pushed);
+    state.comps[0].modCount = 5;
+    state.comps[0].revision = 6;
+    a = await analyze(dir, f.client, { full: true });
+    const conv = a.entries.filter((e) => e.state === 'converged');
+    ok(
+        'push result reads as converged',
+        conv.some((e) => e.id === 'components/@acme/card/main.tsx'),
+        a.entries.filter((e) => e.state !== 'clean')
+    );
+    await applyOps(
+        a,
+        f.client,
+        conv.map((e) => ({ e, local: 'keep' as const })),
+        { instState: { syncedBy: 'push' } }
+    );
+    ok('rebase writes no portal.mjs', !existsSync(join(dir, '.forge/base/portal.mjs')));
+    a = await analyze(dir, f.client);
+    ok(
+        'clean after the rebase',
+        report(a).clean === true,
         a.entries.filter((e) => e.state !== 'clean')
     );
 

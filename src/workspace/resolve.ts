@@ -5,7 +5,17 @@ import type { ForgeClient } from '../client.ts';
 import { canonicalJson } from './normalize.ts';
 import { fetchImage } from './snapshot.ts';
 import type { ManifestRecord } from './serialize.ts';
-import { ensureForgeDir, FORGE_DIR, importPortal, listFiles, LOCAL_ONLY, writeBytes, writeText } from './layout.ts';
+import {
+    BASE_MARK,
+    ensureForgeDir,
+    FORGE_DIR,
+    importPortal,
+    listFiles,
+    LOCAL_ONLY,
+    writeBytes,
+    writeText,
+} from './layout.ts';
+import { isComponentManifest } from './manifest.ts';
 import { writeManifest, type InstanceState } from './manifest.ts';
 import { renameRefs } from './rename.ts';
 import {
@@ -86,6 +96,9 @@ async function instanceContent(
 async function materializeBase(a: Analysis): Promise<{ doc: Doc; header: string }> {
     const baseDir = join(ensureForgeDir(a.dir), 'base');
     const aliases = a.renames.active.length ? a.renames.aliases : null;
+    // A component workspace has no portal.mjs: its base is the component files plus the marker.
+    const componentWs = isComponentManifest(a.manifest);
+    if (a.base.source === 'base' && componentWs) return { doc: { root: null, aliases }, header: '' };
     if (a.base.source === 'base') {
         const root = await importPortal(join(baseDir, 'portal.mjs'));
         renameRefs(root, a.renames.refs);
@@ -106,7 +119,8 @@ async function materializeBase(a: Analysis): Promise<{ doc: Doc; header: string 
     setUnits(doc, changes);
     a.inst.unknownBase = [...unknown].sort();
     const header = a.lHeader;
-    writeText(baseDir, 'portal.mjs', await renderPortal(doc.root, header));
+    if (componentWs) writeText(baseDir, BASE_MARK, 'base\n');
+    else writeText(baseDir, 'portal.mjs', await renderPortal(doc.root, header));
     return { doc, header };
 }
 
