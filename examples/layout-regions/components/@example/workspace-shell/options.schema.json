@@ -1,13 +1,12 @@
 {
     "type": "object",
     "properties": {
-        "sidebar": {
+        "rail": {
             "type": "string",
-            "title": "Sidebar",
-            "enum": ["expanded", "collapsed"],
-            "default": "expanded"
+            "title": "Quick-actions rail",
+            "enum": ["shown", "hidden"],
+            "default": "shown"
         },
-        "rail": { "type": "string", "title": "Quick-actions rail", "enum": ["shown", "hidden"], "default": "shown" },
         "subsubheader": {
             "type": "string",
             "title": "Page tabs row",

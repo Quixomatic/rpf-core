@@ -7,7 +7,6 @@ export default {
             contentWidth: 'full',
             layoutOptions: { subheader: 'banner' },
             widgets: [
-                { key: 'header', c: 'record-header', order: 100 },
                 { key: 'tabs', c: 'record-tabs', order: 150, options: { slot: 'tabs', counts: true } },
                 { key: 'form', c: 'record-form', order: 200 },
             ],
@@ -18,7 +17,6 @@ export default {
                     order: 100,
                     condition: 'table=incident',
                     widgets: [
-                        { key: 'header', c: 'record-header', order: 100 },
                         { key: 'tabs', c: 'record-tabs', order: 150, options: { slot: 'tabs', counts: true } },
                         {
                             key: 'layout',

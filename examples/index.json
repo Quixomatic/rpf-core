@@ -100,7 +100,7 @@
         {
             "id": "portal-record-page",
             "title": "A record page: header, form, tabs, related lists, side panels and a variant",
-            "teaches": "record-header / record-tabs / record-form, a table variant with a split, record panels",
+            "teaches": "record-tabs / record-form, a table variant with a split, record panels",
             "kind": "portal",
             "requires": {
                 "reactPortal": ">=1.73.0"

@@ -9,8 +9,9 @@ incidents their own arrangement. Configured entirely with React Portal's record 
 
 ## What to notice
 
-- The default placements: `record-header` (title, highlights, presence), `record-tabs` in the shell's `tabs` header
-  slot (Details, then a tab per side panel with live counts), `record-form`.
+- The default placements: `record-tabs` in the shell's `tabs` header slot (Details, then a tab per side panel with
+  live counts) and `record-form`. The form draws the record header itself (title, highlights, presence) in the
+  shell's header slots. `record-header` is a primitive: import it into your own widget, never place it.
 - `variants`: the first variant whose `condition` matches the URL params (`table=incident`) replaces the page's
   placements. Here a `split` block puts the form beside a compact `activity-card`; block children are listed per
   drop zone (`start`, `end`).

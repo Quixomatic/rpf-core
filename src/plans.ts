@@ -1,0 +1,757 @@
+import { createHash } from 'node:crypto';
+
+/**
+ * Plans (.plans/forge-portal-builder.md §6): a plan is a Markdown file under `.plans/` whose first lines carry
+ * `<!-- forge-plan -->`, with conventional sections Forge, `rpf plan check` and the MCP's `plan_check_file` parse:
+ *
+ *   # <title>
+ *   ## Summary
+ *   ## References         reference ids from references/index.json, and what to match
+ *   ## Pages              | Route | Purpose | Pattern | Primitives | Data |   (Pattern: a find_pattern id or `new: <reason>`)
+ *   ## Components         | Id | Kind | Starts from | Why | Owner |       (new components only)
+ *   ## Data               | Table | Query | Roles |                      (every query checked with data_query)
+ *   ## Phases             ### Phase 1: <name>, then `- [ ] P1.1 <what> (owner: <who>)`
+ *   ## Parity checklist   `- [ ] C1 [ref: <reference id> @1440] <what to match>`
+ *   ## Out of scope / risks
+ *
+ * Everything here is pure (no instance, no files): the checks take what they need to know (pattern ids, reference ids,
+ * the data_query results) as arguments, so Forge (from its chat), the CLI and the MCP (live) feed the same function.
+ * The Forge server imports this module directly: it holds no state, so its second copy in the server bundle is
+ * harmless (unlike the client and profile modules, which Forge gets injected; forge-app/src/server/core.ts).
+ */
+
+/** The marker a plan file carries in its first lines. */
+export const PLAN_MARKER = '<!-- forge-plan -->';
+
+/** The folder plans live in, at the workspace root. */
+export const PLANS_DIR = '.plans';
+
+/** The component kinds a new component may have (forge-core create/component-id COMPONENT_KINDS). */
+const KINDS = new Set(['widget', 'primitive', 'block', 'layout', 'utility']);
+
+/**
+ * The plan format, as the agent prompts and tool descriptions state it (one text for Forge, the CLI and the MCP).
+ */
+export const PLAN_FORMAT = `A plan is \`.plans/<slug>.md\`: its first line is \`${PLAN_MARKER}\`, then \`# <title>\` and these sections (leave out the ones that don't apply):
+- \`## Summary\`
+- \`## References\`: reference ids from references/index.json, each with what to match (look, behavior, content)
+- \`## Pages\`: a table \`| Route | Purpose | Pattern | Primitives | Data |\`. Pattern is a find_pattern id, or \`new: <why no pattern fits, 8+ words>\`; Data is \`table · \\\`encoded query\\\`\`
+- \`## Components\`: new components only, \`| Id | Kind | Starts from | Why | Owner |\` (kind: widget, primitive, block, layout or utility; Starts from: the example or template)
+- \`## Data\`: \`| Table | Query | Roles |\`, every encoded query checked with data_query (no invalid terms)
+- \`## Phases\`: \`### Phase 1: <name>\`, then items \`- [ ] P1.1 <what> (owner: <who>)\`; phase and item ids are unique
+- \`## Parity checklist\`: \`- [ ] C1 [ref: <reference id> @1440] <what to match>\`
+- \`## Out of scope / risks\``;
+
+/** One problem the checks found. */
+export interface PlanProblem {
+    /** 'error' blocks Approve; 'warning' is shown but doesn't. */
+    severity: 'error' | 'warning';
+    /** A stable code ('page_pattern', 'query_unchecked', …). */
+    code: string;
+    /** The section it is in ('Pages', 'Phases', …). */
+    section: string;
+    /** 1-based line in the file (0 when it is about the whole plan). */
+    line: number;
+    message: string;
+}
+
+/** One checklist item of a phase. */
+export interface PlanItem {
+    id: string;
+    text: string;
+    done: boolean;
+    line: number;
+    owner?: string;
+}
+
+/** A phase: `### Phase 1: Shell and home` and its items. */
+export interface PlanPhase {
+    /** The phase number as written ("1"). */
+    id: string;
+    /** 1-based position in the file. */
+    index: number;
+    title: string;
+    line: number;
+    items: PlanItem[];
+}
+
+/** A row of the Pages table. */
+export interface PlanPage {
+    route: string;
+    purpose: string;
+    /** The pattern id ('' for a new page). */
+    pattern: string;
+    isNew: boolean;
+    /** The reason after `new:`. */
+    reason: string;
+    line: number;
+}
+
+/** A row of the Components table. */
+export interface PlanComponent {
+    id: string;
+    kind: string;
+    from: string;
+    reason: string;
+    owner: string;
+    line: number;
+}
+
+/** An encoded query the plan relies on (Pages' Data column or the Data section). */
+export interface PlanQuery {
+    table: string;
+    query: string;
+    line: number;
+    section: string;
+}
+
+/** A parity checklist item. */
+export interface PlanParityItem {
+    id: string;
+    text: string;
+    ref: string;
+    width: number | null;
+    done: boolean;
+    line: number;
+}
+
+/** A parsed plan. */
+export interface ParsedPlan {
+    title: string | null;
+    /** The file carries the marker. */
+    marker: boolean;
+    /** Level-2 headings in order, with their 1-based line. */
+    sections: { title: string; line: number }[];
+    pages: PlanPage[];
+    /** The Pages table has a Pattern column (false when there is no Pages table either). */
+    pagesHavePattern: boolean;
+    components: PlanComponent[];
+    queries: PlanQuery[];
+    phases: PlanPhase[];
+    parity: PlanParityItem[];
+    /** Checklist lines (`- [ ]`) under Phases that have no id, for the id check. */
+    unnamedItems: { line: number; text: string }[];
+}
+
+/**
+ * Whether a project-relative path is a plan's place: a Markdown file under `.plans/`.
+ * @param rel the path (either slash)
+ */
+export function isPlanPath(rel: string): boolean {
+    return /^\.plans\/.+\.md$/i.test(String(rel || '').replace(/\\/g, '/'));
+}
+
+/**
+ * Whether Markdown is a Forge plan: the marker in its first lines (within the first five non-empty lines).
+ * @param text the file
+ */
+export function isPlanMarkdown(text: string): boolean {
+    const head = String(text || '')
+        .replace(/^﻿/, '')
+        .split(/\r?\n/)
+        .filter((l) => l.trim())
+        .slice(0, 5);
+    return head.some((l) => /<!--\s*forge-plan\s*-->/i.test(l));
+}
+
+/** A heading's text, or null when the line isn't an ATX heading (the reference app's headingText). */
+function headingText(line: string): string | null {
+    const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/);
+    if (!heading) return null;
+    const text = heading[1] ?? '';
+    return text.replace(/[ \t]#+[ \t]*$/, '').trim();
+}
+
+/**
+ * The plan's title: its first heading outside code fences and HTML comments (the reference app's proposedPlanTitle,
+ * packages/shared/src/proposedPlanText.ts).
+ * @param markdown the plan
+ * @returns the title, or null without a heading
+ */
+export function planTitle(markdown: string): string | null {
+    let fence = '';
+    let comment = false;
+    for (const line of String(markdown || '')
+        .replace(/^﻿/, '')
+        .split(/\r?\n/)) {
+        const [, marker = '', info = ''] = line.match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/) ?? [];
+        if (fence) {
+            if (marker[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(info)) fence = '';
+            continue;
+        }
+        if (comment || /^ {0,3}<!--/.test(line)) {
+            comment = !line.includes('-->');
+            continue;
+        }
+        // CommonMark: a backtick fence's info string cannot contain a backtick.
+        if (marker && (marker[0] !== '`' || !info.includes('`'))) {
+            fence = marker;
+            continue;
+        }
+        const heading = headingText(line);
+        if (heading) return heading;
+    }
+    return null;
+}
+
+/**
+ * A file name segment from a title (the reference app's sanitizePlanFileSegment, apps/web/src/proposedPlan.ts).
+ * @param title the plan's title
+ * @returns lowercase words joined by dashes, "plan" when nothing is left
+ */
+export function planSlug(title: string): string {
+    const s = String(title || '')
+        .toLowerCase()
+        .replace(/[`'".,!?()[\]{}]+/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 60)
+        .replace(/-+$/, '');
+    return s || 'plan';
+}
+
+/**
+ * Markdown with the marker as its first line (added when missing), ending in one newline: how Forge saves a plan
+ * captured in plan mode.
+ * @param markdown the plan
+ */
+export function withPlanMarker(markdown: string): string {
+    const body = String(markdown || '')
+        .replace(/^﻿/, '')
+        .trimEnd();
+    return (isPlanMarkdown(body) ? body : `${PLAN_MARKER}\n${body}`) + '\n';
+}
+
+/** The plan file's hash (sha256 of its text with LF line endings): what Approve stores as `approvedHash`. */
+export function planHash(text: string): string {
+    return createHash('sha256')
+        .update(String(text || '').replace(/\r\n/g, '\n'))
+        .digest('hex');
+}
+
+/**
+ * The text a progress-only edit leaves unchanged (§6.6): checkboxes unticked, `>` note lines and blank lines dropped,
+ * trailing spaces trimmed.
+ * @param text a plan
+ */
+function withoutProgress(text: string): string {
+    return String(text || '')
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map((l) => l.replace(/^(\s*[-*+]\s+)\[[ xX]\]/, '$1[ ]').trimEnd())
+        .filter((l) => l.trim() && !/^\s*>/.test(l))
+        .join('\n');
+}
+
+/**
+ * Whether `current` differs from the approved text only by progress: ticked or unticked checkboxes and `>` notes
+ * (§6.6). Such edits don't count as changes since approval.
+ * @param approved the text that was approved
+ * @param current the file now
+ */
+export function progressOnly(approved: string, current: string): boolean {
+    return withoutProgress(approved) === withoutProgress(current);
+}
+
+/**
+ * The first message of a build (the reference app's PLAN_IMPLEMENTATION_PROMPT_PREFIX with the path and the phase,
+ * §6.4): `PLEASE IMPLEMENT PHASE 1 OF THIS PLAN (.plans/hr-portal.md):\n` + the plan.
+ * @param path the plan's project-relative path
+ * @param content the plan file
+ * @param phase the phase number to build (absent: the whole plan, for a plan without phases)
+ */
+export function implementPrompt(path: string, content: string, phase?: string): string {
+    const head = phase
+        ? `PLEASE IMPLEMENT PHASE ${phase} OF THIS PLAN (${path}):\n`
+        : `PLEASE IMPLEMENT THIS PLAN (${path}):\n`;
+    return head + String(content || '').trimEnd();
+}
+
+/**
+ * The cells of a Markdown table row (`| a | b |`), with `\|` kept as a literal bar.
+ * @param line the row
+ */
+function cells(line: string): string[] {
+    const s = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+    const out: string[] = [];
+    let cur = '';
+    let code = false;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i]!;
+        if (ch === '\\' && s[i + 1] === '|') {
+            cur += '|';
+            i++;
+        } else if (ch === '`') {
+            code = !code;
+            cur += ch;
+        } else if (ch === '|' && !code) {
+            out.push(cur.trim());
+            cur = '';
+        } else cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+}
+
+/** A table: its header cells and its rows (cells and 1-based line). */
+interface Table {
+    header: string[];
+    rows: { cells: string[]; line: number }[];
+}
+
+/**
+ * The first Markdown table in a section's lines.
+ * @param lines the section's lines with their 1-based line numbers
+ */
+function firstTable(lines: { text: string; line: number }[]): Table | null {
+    for (let i = 0; i + 1 < lines.length; i++) {
+        const head = lines[i]!.text.trim();
+        const sep = lines[i + 1]!.text.trim();
+        if (!head.startsWith('|') || !/^\|?\s*:?-{2,}/.test(sep)) continue;
+        const rows: Table['rows'] = [];
+        for (let j = i + 2; j < lines.length && lines[j]!.text.trim().startsWith('|'); j++)
+            rows.push({ cells: cells(lines[j]!.text), line: lines[j]!.line });
+        return { header: cells(head).map((h) => h.toLowerCase()), rows };
+    }
+    return null;
+}
+
+/** The index of the first header cell matching a pattern (-1 when none does). */
+const column = (t: Table, re: RegExp) => t.header.findIndex((h) => re.test(h));
+
+/** A cell without Markdown code marks and emphasis. */
+const plain = (s: string | undefined) =>
+    String(s ?? '')
+        .replace(/`/g, '')
+        .replace(/\*\*|__/g, '')
+        .trim();
+
+/** A row that only says there is nothing (— , none, n/a). */
+const emptyRow = (c: string[]) => c.every((x) => !plain(x) || /^(—|-|–|none|n\/a)$/i.test(plain(x)));
+
+/** A table name as the platform spells it. */
+const TABLE_RE = /^[a-z0-9_]{2,80}$/;
+
+/**
+ * The (table, query) pairs in a text: `table · \`query\`` (the Pages Data column) or two code spans, the first a table.
+ * @param text a cell or a bullet line
+ */
+function queriesIn(text: string): { table: string; query: string }[] {
+    const spans = [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim());
+    const bare = text.split(/[·|:]/)[0]!.replace(/`/g, '').trim();
+    if (spans.length >= 2 && TABLE_RE.test(spans[0]!)) return [{ table: spans[0]!, query: spans[1]! }];
+    if (spans.length >= 1 && TABLE_RE.test(bare) && spans[0] !== bare) return [{ table: bare, query: spans[0]! }];
+    return [];
+}
+
+/** An item line: `- [ ] P1.1 text`, its tick, id and rest. */
+const ITEM_RE = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/;
+/** An item or checklist id: P1.1, C12, A3.2.1. */
+const ID_RE = /^([A-Za-z]{1,3}\d+(?:\.\d+)*)\b[.:)]?\s*(.*)$/;
+
+/**
+ * Parses a plan's sections, tables, phases and checklists.
+ * @param markdown the plan file
+ */
+export function parsePlan(markdown: string): ParsedPlan {
+    const all = String(markdown || '')
+        .replace(/^﻿/, '')
+        .replace(/\r\n/g, '\n')
+        .split('\n');
+    const plan: ParsedPlan = {
+        title: planTitle(markdown),
+        marker: isPlanMarkdown(markdown),
+        sections: [],
+        pages: [],
+        pagesHavePattern: false,
+        components: [],
+        queries: [],
+        phases: [],
+        parity: [],
+        unnamedItems: [],
+    };
+    // Split into level-2 sections, skipping code fences (a fenced `## x` isn't a heading).
+    const bySection = new Map<string, { text: string; line: number }[]>();
+    let current = '';
+    let fence = '';
+    all.forEach((text, i) => {
+        const f = text.match(/^ {0,3}(`{3,}|~{3,})/);
+        if (f) fence = fence ? (f[1]![0] === fence[0] ? '' : fence) : f[1]!;
+        const h2 = !fence && /^ {0,3}##(?!#)\s+/.test(text) ? headingText(text) : null;
+        if (h2) {
+            current = h2;
+            plan.sections.push({ title: h2, line: i + 1 });
+            bySection.set(h2, []);
+            return;
+        }
+        if (current) bySection.get(current)!.push({ text, line: i + 1 });
+    });
+    const section = (re: RegExp) => {
+        const key = [...bySection.keys()].find((k) => re.test(k.toLowerCase()));
+        return key ? { key, lines: bySection.get(key)! } : null;
+    };
+
+    const pages = section(/^pages\b/);
+    if (pages) {
+        const t = firstTable(pages.lines);
+        if (t) {
+            const iRoute = column(t, /route|path|page/);
+            const iPurpose = column(t, /purpose|what/);
+            const iPattern = column(t, /pattern/);
+            const iData = column(t, /data/);
+            plan.pagesHavePattern = iPattern >= 0;
+            for (const r of t.rows) {
+                if (emptyRow(r.cells)) continue;
+                const raw = iPattern >= 0 ? (r.cells[iPattern] ?? '') : '';
+                const isNew = /^`?\s*new\s*:/i.test(raw.trim());
+                const spans = [...raw.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim());
+                const id = isNew ? '' : (spans[0] ?? plain(raw).split(/\s+/)[0] ?? '').replace(/^pat\//, '');
+                plan.pages.push({
+                    route: plain(r.cells[iRoute >= 0 ? iRoute : 0]),
+                    purpose: plain(iPurpose >= 0 ? r.cells[iPurpose] : ''),
+                    pattern: id,
+                    isNew,
+                    reason: isNew ? plain(raw.replace(/^`?\s*new\s*:/i, '')) : '',
+                    line: r.line,
+                });
+                if (iData >= 0)
+                    for (const q of queriesIn(r.cells[iData] ?? ''))
+                        plan.queries.push({ ...q, line: r.line, section: pages.key });
+            }
+        }
+    }
+
+    const comps = section(/^components\b/);
+    if (comps) {
+        const t = firstTable(comps.lines);
+        if (t) {
+            const iId = column(t, /^id$|component|name/);
+            const iKind = column(t, /kind|type/);
+            const iFrom = column(t, /start|example|template|from/);
+            const iWhy = column(t, /why|reason/);
+            const iOwner = column(t, /owner/);
+            for (const r of t.rows) {
+                if (emptyRow(r.cells)) continue;
+                plan.components.push({
+                    id: plain(r.cells[iId >= 0 ? iId : 0]),
+                    kind: plain(iKind >= 0 ? r.cells[iKind] : '').toLowerCase(),
+                    from: plain(iFrom >= 0 ? r.cells[iFrom] : ''),
+                    reason: plain(iWhy >= 0 ? r.cells[iWhy] : ''),
+                    owner: plain(iOwner >= 0 ? r.cells[iOwner] : ''),
+                    line: r.line,
+                });
+            }
+        }
+    }
+
+    const data = section(/^data\b/);
+    if (data) {
+        const t = firstTable(data.lines);
+        if (t) {
+            const iTable = column(t, /table/);
+            const iQuery = column(t, /query|filter|condition/);
+            for (const r of t.rows) {
+                if (emptyRow(r.cells) || iTable < 0 || iQuery < 0) continue;
+                const table = plain(r.cells[iTable]);
+                const q = String(r.cells[iQuery] ?? '').trim();
+                const span = q.match(/`([^`]+)`/);
+                const query = span ? span[1]!.trim() : plain(q);
+                if (TABLE_RE.test(table) && query && !/^(—|-|–|none|n\/a)$/i.test(query))
+                    plan.queries.push({ table, query, line: r.line, section: data.key });
+            }
+        }
+        for (const l of data.lines)
+            if (/^\s*[-*+]\s/.test(l.text))
+                for (const q of queriesIn(l.text)) plan.queries.push({ ...q, line: l.line, section: data.key });
+    }
+
+    const phases = section(/^phases\b/);
+    if (phases) {
+        let phase: PlanPhase | null = null;
+        for (const l of phases.lines) {
+            const h = /^ {0,3}###(?!#)\s+/.test(l.text) ? headingText(l.text) : null;
+            if (h) {
+                const m = h.match(/^phase\s+([0-9]+(?:\.[0-9]+)?)\s*[:.—–-]?\s*(.*)$/i);
+                phase = {
+                    id: m ? m[1]! : '',
+                    index: plan.phases.length + 1,
+                    title: m ? m[2]!.trim() : h,
+                    line: l.line,
+                    items: [],
+                };
+                plan.phases.push(phase);
+                continue;
+            }
+            const it = l.text.match(ITEM_RE);
+            if (!it) continue;
+            const rest = it[2]!.replace(/^\*\*|\*\*/g, '').trim();
+            const idm = rest.match(ID_RE);
+            if (!idm || !phase) {
+                plan.unnamedItems.push({ line: l.line, text: rest });
+                continue;
+            }
+            const owner = idm[2]!.match(/\(owner:\s*([^)]+)\)/i)?.[1]?.trim();
+            phase.items.push({
+                id: idm[1]!,
+                text: idm[2]!.trim(),
+                done: it[1] !== ' ',
+                line: l.line,
+                ...(owner ? { owner } : {}),
+            });
+        }
+    }
+
+    const parity = section(/^parity\b/);
+    if (parity)
+        for (const l of parity.lines) {
+            const it = l.text.match(ITEM_RE);
+            if (!it) continue;
+            const rest = it[2]!.trim();
+            const idm = rest.match(ID_RE);
+            const ref = rest.match(/\[\s*ref\s*:\s*([^\]\s@]+)\s*(?:@\s*(\d{2,5}))?[^\]]*\]/i);
+            plan.parity.push({
+                id: idm ? idm[1]! : '',
+                text: rest,
+                ref: ref ? ref[1]! : '',
+                width: ref && ref[2] ? Number(ref[2]) : null,
+                done: it[1] !== ' ',
+                line: l.line,
+            });
+        }
+    return plan;
+}
+
+/** What a data_query call found for a query (no invalid terms = valid). */
+export interface QueryCheck {
+    invalidTerms: string[];
+    /** The call failed (the table doesn't exist, the user can't read it, the instance was down). */
+    error?: string;
+}
+
+/** What the checks need to know beyond the file. */
+export interface PlanCheckContext {
+    /** Pattern ids find_pattern knows; null when they couldn't be loaded (the id check becomes a warning). */
+    patternIds: string[] | null;
+    /** Reference ids in references/index.json ([] when there is none). */
+    referenceIds: string[];
+    /**
+     * data_query results by `queryKey(table, query)`; null when queries can't be checked at all (offline).
+     * Forge fills it from this chat's data_query calls, the CLI and the MCP by running data_query.
+     */
+    queries: Map<string, QueryCheck> | null;
+    /** Where query results came from, for the message: 'chat' (Forge) or 'live' (the CLI and the MCP). */
+    querySource?: 'chat' | 'live';
+}
+
+/**
+ * The key a query is matched by: the table and the query with whitespace around `^` and the ends removed.
+ * @param table the table
+ * @param query the encoded query
+ */
+export function queryKey(table: string, query: string): string {
+    return `${String(table).trim()}|${String(query)
+        .trim()
+        .replace(/\s*\^\s*/g, '^')}`;
+}
+
+/** The words of a reason. */
+const words = (s: string) => s.split(/\s+/).filter((w) => /[a-z0-9]/i.test(w)).length;
+
+/**
+ * Runs the plan checks (§6.5): pattern ids or justified `new:` pages, complete new-component rows, data queries
+ * checked with no invalid terms, parity items naming an existing reference and a width, unique phase and item ids.
+ * @param plan the parsed plan
+ * @param c what the checks need to know
+ * @returns the problems, errors first
+ */
+export function checkPlan(plan: ParsedPlan, c: PlanCheckContext): PlanProblem[] {
+    const out: PlanProblem[] = [];
+    const add = (severity: PlanProblem['severity'], code: string, section: string, line: number, message: string) =>
+        out.push({ severity, code, section, line, message });
+    if (!plan.marker)
+        add('error', 'marker', 'Plan', 1, `The first line must be ${PLAN_MARKER} (Forge recognizes plans by it).`);
+    if (!plan.title) add('error', 'title', 'Plan', 1, 'The plan needs a `# <title>` heading.');
+
+    const patterns = c.patternIds ? new Set(c.patternIds) : null;
+    if (plan.pages.length && !plan.pagesHavePattern)
+        add('error', 'pages_columns', 'Pages', plan.pages[0]!.line - 2, 'The Pages table needs a Pattern column.');
+    let unverified = 0;
+    for (const p of plan.pages) {
+        if (!plan.pagesHavePattern) break;
+        const label = p.route || `line ${p.line}`;
+        if (p.isNew) {
+            if (words(p.reason) < 8)
+                add(
+                    'error',
+                    'page_new_reason',
+                    'Pages',
+                    p.line,
+                    `${label}: \`new:\` needs a reason of 8 or more words (why no pattern fits).`
+                );
+        } else if (!p.pattern)
+            add(
+                'error',
+                'page_pattern',
+                'Pages',
+                p.line,
+                `${label}: name a pattern id (find_pattern) or \`new: <reason>\`.`
+            );
+        else if (patterns && !patterns.has(p.pattern))
+            add(
+                'error',
+                'page_pattern_unknown',
+                'Pages',
+                p.line,
+                `${label}: find_pattern doesn't know the pattern \`${p.pattern}\`.`
+            );
+        else if (!patterns) unverified++;
+    }
+    if (unverified)
+        add(
+            'warning',
+            'patterns_unverified',
+            'Pages',
+            0,
+            `${unverified} pattern id${unverified === 1 ? '' : 's'} not verified: the instance's patterns couldn't be read.`
+        );
+
+    for (const comp of plan.components) {
+        const label = comp.id || `line ${comp.line}`;
+        if (!comp.kind || !KINDS.has(comp.kind))
+            add(
+                'error',
+                'component_kind',
+                'Components',
+                comp.line,
+                `${label}: a kind (widget, primitive, block, layout or utility) is required${comp.kind ? `, not "${comp.kind}"` : ''}.`
+            );
+        if (!comp.reason)
+            add(
+                'error',
+                'component_reason',
+                'Components',
+                comp.line,
+                `${label}: say why no pattern or component covers it.`
+            );
+        if (!comp.from)
+            add(
+                'error',
+                'component_from',
+                'Components',
+                comp.line,
+                `${label}: name the example or template it starts from (scaffold_component \`from\`).`
+            );
+    }
+
+    const seenQueries = new Set<string>();
+    for (const q of plan.queries) {
+        const key = queryKey(q.table, q.query);
+        if (seenQueries.has(key)) continue;
+        seenQueries.add(key);
+        const label = `${q.table} · ${q.query}`;
+        if (!c.queries) {
+            add(
+                'warning',
+                'query_offline',
+                q.section,
+                q.line,
+                `${label}: not checked (no instance to run data_query).`
+            );
+            continue;
+        }
+        const r = c.queries.get(key);
+        if (!r)
+            add(
+                'error',
+                'query_unchecked',
+                q.section,
+                q.line,
+                c.querySource === 'live'
+                    ? `${label}: data_query didn't answer for it.`
+                    : `${label}: check it with data_query in this chat first.`
+            );
+        else if (r.error) add('error', 'query_failed', q.section, q.line, `${label}: data_query failed (${r.error}).`);
+        else if (r.invalidTerms.length)
+            add(
+                'error',
+                'query_invalid',
+                q.section,
+                q.line,
+                `${label}: invalid terms ${r.invalidTerms.map((t) => `\`${t}\``).join(', ')} (the platform drops them silently).`
+            );
+    }
+
+    const refs = new Set(c.referenceIds);
+    const parityIds = new Set<string>();
+    for (const p of plan.parity) {
+        const label = p.id || `line ${p.line}`;
+        if (!p.id) add('error', 'parity_id', 'Parity checklist', p.line, 'Parity items need an id (C1, C2, …).');
+        else if (parityIds.has(p.id))
+            add('error', 'parity_id_dup', 'Parity checklist', p.line, `${p.id} is used twice.`);
+        if (p.id) parityIds.add(p.id);
+        if (!p.ref)
+            add(
+                'error',
+                'parity_ref',
+                'Parity checklist',
+                p.line,
+                `${label}: name a reference, \`[ref: <id> @1440]\`.`
+            );
+        else if (!refs.has(p.ref))
+            add(
+                'error',
+                'parity_ref_unknown',
+                'Parity checklist',
+                p.line,
+                `${label}: references/index.json has no reference \`${p.ref}\`.`
+            );
+        if (p.ref && !p.width)
+            add(
+                'error',
+                'parity_width',
+                'Parity checklist',
+                p.line,
+                `${label}: give the width it is compared at (@1440).`
+            );
+    }
+
+    const phaseIds = new Set<string>();
+    const itemIds = new Set<string>();
+    for (const ph of plan.phases) {
+        if (!ph.id)
+            add('error', 'phase_id', 'Phases', ph.line, `"${ph.title}": phases are headed "### Phase <n>: <name>".`);
+        else if (phaseIds.has(ph.id)) add('error', 'phase_id_dup', 'Phases', ph.line, `Phase ${ph.id} is used twice.`);
+        if (ph.id) phaseIds.add(ph.id);
+        if (!ph.items.length)
+            add('warning', 'phase_empty', 'Phases', ph.line, `Phase ${ph.id || ph.index} has no items (- [ ] P1.1 …).`);
+        for (const it of ph.items) {
+            if (itemIds.has(it.id)) add('error', 'item_id_dup', 'Phases', it.line, `${it.id} is used twice.`);
+            itemIds.add(it.id);
+        }
+    }
+    for (const u of plan.unnamedItems)
+        add('error', 'item_id', 'Phases', u.line, `"${u.text.slice(0, 60)}": items need an id (P1.1, P1.2, …).`);
+
+    return out.sort((a, b) => (a.severity === b.severity ? a.line - b.line : a.severity === 'error' ? -1 : 1));
+}
+
+/** How far a phase is: done when every item is ticked (a phase without items counts as done). */
+export function phaseDone(p: PlanPhase): boolean {
+    return p.items.every((i) => i.done);
+}
+
+/**
+ * A short text of the problems for the agent (a write's result, Claude's hook context).
+ * @param path the plan
+ * @param problems the problems
+ */
+export function problemsText(path: string, problems: PlanProblem[]): string {
+    const errors = problems.filter((p) => p.severity === 'error');
+    if (!problems.length) return `Plan checks passed for ${path}.`;
+    const lines = problems.slice(0, 30).map((p) => `- ${p.severity}${p.line ? ` (line ${p.line})` : ''}: ${p.message}`);
+    return (
+        `Plan checks for ${path}: ${errors.length} error${errors.length === 1 ? '' : 's'}, ` +
+        `${problems.length - errors.length} warning${problems.length - errors.length === 1 ? '' : 's'}. ` +
+        `Fix the errors (Approve stays disabled until they are gone):\n${lines.join('\n')}`
+    );
+}

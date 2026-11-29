@@ -13,7 +13,6 @@
         { "name": "footer", "acceptsContributions": true }
     ],
     "defaults": {
-        "sidebar": "expanded",
         "rail": "shown",
         "subsubheader": "shown",
         "contentPadding": "md",

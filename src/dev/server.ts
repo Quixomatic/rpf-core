@@ -610,7 +610,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         watcher = watch(o.dir, { recursive: true }, (_ev, file) => {
             if (!file) return;
             const rel = String(file).split(sep).join('/');
-            if (rel.startsWith('.forge/') || rel.startsWith('node_modules/') || rel.startsWith('.git/')) return;
+            // .plans/ and references/ are the user's own (plans, design references): never part of the portal.
+            if (/^(\.forge|node_modules|\.git|\.plans|references)\//.test(rel)) return;
             changed.add(rel);
             if (timer) clearTimeout(timer);
             // Editors write in bursts (temp file, rename, chmod): one rebuild per burst.

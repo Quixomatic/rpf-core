@@ -3,40 +3,53 @@
  * scroller. Theme colors are var(--…) tokens; there are no --color-* variables at runtime.
  */
 .ws-shell {
-    display: grid;
-    grid-template-columns: 16rem 3.5rem minmax(0, 1fr);
-    height: 100dvh;
+    display: flex;
+    height: 100%;
+    width: 100%;
+    min-height: 0;
+    overflow: hidden;
     background: var(--background);
     color: var(--foreground);
 }
-.ws-shell[data-sidebar='collapsed'] {
-    grid-template-columns: 4rem 3.5rem minmax(0, 1fr);
-}
-.ws-shell[data-rail='hidden'] {
-    grid-template-columns: 16rem 0 minmax(0, 1fr);
-}
-.ws-shell[data-sidebar='collapsed'][data-rail='hidden'] {
-    grid-template-columns: 4rem 0 minmax(0, 1fr);
-}
-.ws-shell[data-rail='hidden'] .ws-shell__rail {
-    display: none;
-}
+
+/* Sidebar: full height; app/app-sidebar fills it and sets its own width (expanded or the icon rail), as in
+   app/app-shell. Never give this column a fixed width, or the sidebar's collapse fights it. */
 .ws-shell__sidebar {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
     min-height: 0;
-    overflow: auto;
-    border-right: 1px solid var(--border);
-    background: var(--sidebar);
 }
+.ws-shell__sidebar > [data-rp-widget] {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+.ws-shell__sidebar > [data-rp-widget] > * {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+/* The rail: a narrow column of icon actions beside the sidebar. */
 .ws-shell__rail {
     display: flex;
+    flex: 0 0 3.5rem;
     flex-direction: column;
     align-items: center;
     gap: 0.5rem;
     padding-block: 0.75rem;
     border-right: 1px solid var(--border);
+    background: var(--sidebar, var(--muted));
 }
+.ws-shell[data-rail='hidden'] .ws-shell__rail,
+.ws-shell__rail:not(:has([data-rp-widget])) {
+    display: none;
+}
+
 .ws-shell__column {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
@@ -44,16 +57,17 @@
 .ws-shell__subsubheader {
     border-bottom: 1px solid var(--border);
 }
-.ws-shell[data-subsubheader='hidden'] .ws-shell__subsubheader {
+.ws-shell[data-subsubheader='hidden'] .ws-shell__subsubheader,
+.ws-shell__subsubheader:not(:has([data-rp-widget])) {
     display: none;
 }
 .ws-shell__stage {
     display: flex;
-    flex: 1;
+    flex: 1 1 auto;
     min-height: 0;
 }
 .ws-shell__main {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
     overflow: auto;
 }
@@ -69,16 +83,12 @@
 .ws-shell[data-pad='lg'] .ws-shell__content {
     padding: 2.5rem;
 }
+.ws-shell__footer {
+    border-top: 1px solid var(--border);
+}
 
-/* Phones: one column; the sidebar and the rail collapse (a header widget can open the sidebar as a sheet). */
+/* Phones: one column; the rail goes, app-sidebar turns itself into a sheet opened from the header. */
 @media (max-width: 767px) {
-    .ws-shell,
-    .ws-shell[data-sidebar='collapsed'],
-    .ws-shell[data-rail='hidden'],
-    .ws-shell[data-sidebar='collapsed'][data-rail='hidden'] {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    .ws-shell__sidebar,
     .ws-shell__rail {
         display: none;
     }

@@ -105,7 +105,17 @@ export async function samePrettier(path: string, a: string, b: string): Promise<
     }
 }
 
-/** Every file under dir (relative, forward slashes), skipping .forge/, node_modules, .git and .claude (agent skills). */
+/**
+ * Folders at a workspace's root that are the user's own and never mirror an instance record: `references/` (design
+ * references, .plans/forge-portal-builder.md §7.2) and `.plans/` (plan files, §6.2). Status, push and pull skip them,
+ * and so does the dev server's watcher; the `.gitignore` extra ignores them too.
+ */
+export const LOCAL_DIRS = new Set(['references', '.plans']);
+
+/**
+ * Every file under dir (relative, forward slashes), skipping .forge/, node_modules, .git and .claude (agent skills)
+ * anywhere, and the root's LOCAL_DIRS (references/, .plans/).
+ */
 export function listFiles(dir: string): string[] {
     const out: string[] = [];
     if (!existsSync(dir)) return out;
@@ -114,6 +124,7 @@ export function listFiles(dir: string): string[] {
             const full = join(d, name);
             if (statSync(full).isDirectory()) {
                 if (name === FORGE_DIR || name === 'node_modules' || name === '.git' || name === '.claude') continue;
+                if (d === dir && LOCAL_DIRS.has(name)) continue;
                 walk(full);
             } else out.push(relative(dir, full).split(sep).join('/'));
         }

@@ -11,7 +11,8 @@ sidebar and a second sub-header row (**subsubheader**) for page tabs.
 - `main.tsx`: `<Region name="…" />` per region and `<SidePanelRegion variant="push" />`. Layouts get
   `{ regions, options }` as props (no `instanceId`).
 - `styles.css`: every option is a data attribute switched in CSS. Options never change the element tree, so changing
-  one never remounts a widget. Phones collapse the sidebar and the rail.
+  one never remounts a widget. The sidebar column has no width of its own: `app-sidebar` sizes it (expanded, or the
+  icon rail on Ctrl/Cmd+B) and turns into a sheet on phones, as in `app/app-shell`. Phones also drop the rail.
 - `options.schema.json`: the options form (portal `settings.layoutOptions`, a page's `layoutOptions`).
 
 ## Using it
