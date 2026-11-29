@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { importPortal } from '../workspace/layout.ts';
+import { decompose } from '../workspace/units.ts';
 import type {
     DevCellRenderer,
     DevDefaultPanel,
@@ -110,6 +111,15 @@ export async function readStructure(dir: string, ids: Record<string, string>): P
     const def = await importPortal(join(dir, 'portal.mjs'));
     const used = new Set<string>();
     const idOf = (unit: string) => ids[unit] || 'local:' + unit;
+    // The manifest keys placements as push does (units.ts: keyless ones as <parent>/<region>/<c>#n per owner),
+    // which differs from the dev unit below (<uid>#<index>): look the instance id up by the placement object's
+    // own manifest key, so a pushed keyless placement runs through the real routes instead of always staged.
+    const manifestKey = new Map<unknown, string>();
+    try {
+        for (const u of decompose(def).units.values()) if (u.kind === 'placement') manifestKey.set(u.node, u.key);
+    } catch {
+        // A file decompose can't read keeps the dev units alone.
+    }
 
     /** Placements of one owner (portal, page:<route>, variant:<route>#<key>, panel:<key>), by region. */
     const placements = (list: unknown, owner: string, defaultRegion: string): Record<string, DevPlacement[]> => {
@@ -121,8 +131,9 @@ export async function readStructure(dir: string, ids: Record<string, string>): P
             used.add(uid);
             const key = String(w.key || `${uid}#${i + 1}`);
             const unit = `placement:${owner}/${key}`;
+            const mk = manifestKey.get(w);
             const p: DevPlacement = {
-                id: idOf(unit),
+                id: (mk && ids[mk]) || idOf(unit),
                 unit,
                 key,
                 region: String(w.region || defaultRegion),

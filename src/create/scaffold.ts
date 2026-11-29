@@ -29,7 +29,7 @@ export function nextSteps(kind: Kind, uid: string, componentWorkspace: boolean):
     const dir = `components/@${ns}/${key}`;
     const edit =
         kind === 'widget'
-            ? `edit ${dir}/main.tsx and ${dir}/server.js (serverMode "on-load" in component.json when the first render needs the data)`
+            ? `edit ${dir}/main.tsx and ${dir}/server.js (serverMode "on-load" in component.json when the first render needs the data). Every widget keeps its server.js and serverMode, even unused: leave the stub (or blank its body), don't delete the file or drop serverMode; checks and the push dialog don't flag an untouched stub`
             : kind === 'layout'
               ? `edit ${dir}/main.tsx and styles.css; regions are in component.json`
               : `edit ${dir}/main.tsx`;

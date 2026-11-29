@@ -63,6 +63,8 @@ export interface RefEntry {
     /** URL captures: the widths and modes taken. */
     widths?: number[];
     modes?: string[];
+    /** URL captures: the whole page was captured, inner scroll containers included. */
+    fullPage?: boolean;
     capturedAt?: string;
 }
 

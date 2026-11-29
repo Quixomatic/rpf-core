@@ -31,6 +31,12 @@ interface Availability {
     available: boolean;
     code?: string;
     message?: string;
+    /** The instance's x_312987_portal.dev.server_script_preview property ({ name, value }), when it answered. */
+    property?: unknown;
+    /** The instance's production verdict, when it answered. */
+    production?: unknown;
+    /** When rpf read it (ISO). */
+    checkedAt?: string;
 }
 
 export interface StagingOptions {
@@ -72,7 +78,15 @@ export class Staging {
         if (!this.statusLoad)
             this.statusLoad = this.o.client
                 .get('/dev/status')
-                .then((s: any) => ({ available: !!s.available, code: s.code, message: s.message }))
+                .then(
+                    (s: any): Availability => ({
+                        available: !!s.available,
+                        code: s.code,
+                        message: s.message,
+                        property: s.property,
+                        production: s.production,
+                    })
+                )
                 .catch((e: any) => ({
                     available: false,
                     code: e && e.code === 'not_found' ? 'dev_preview_missing' : (e && e.code) || 'dev_status_failed',
@@ -81,11 +95,25 @@ export class Staging {
                             ? "this instance's React Portal has no server script staging yet (update React Portal)"
                             : String((e && e.message) || e),
                 }))
-                .then((s) => {
+                .then((s: Availability) => {
                     this.statusAt = Date.now();
-                    return (this.status = s);
+                    return (this.status = { ...s, checkedAt: new Date(this.statusAt).toISOString() });
                 });
         return this.statusLoad;
+    }
+
+    /**
+     * What the instance says about server script preview (GET rp_forge/dev/status), for dev_status: available,
+     * the reason when not (code, message), the property and the production verdict, and when it was read.
+     * @param fresh read it again instead of using the cached answer
+     * @returns the instance's answer (or why it couldn't be read)
+     */
+    async instanceStatus(fresh = false): Promise<Availability> {
+        if (fresh) {
+            this.status = null;
+            this.statusLoad = null;
+        }
+        return this.availability();
     }
 
     /** Forget instance scripts, stages and the status (`r` / library refresh). */

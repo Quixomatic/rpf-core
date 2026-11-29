@@ -42,6 +42,7 @@ import {
 } from './structure.ts';
 import { forgeFetch } from '../transport.ts';
 import { Staging, type StageError } from './staging.ts';
+import { WireIds, wireId } from './wire-ids.ts';
 
 /**
  * `rpf dev`'s local server (.plans/rpf-dev-and-forge.md §3, §6, §9): serves the clean-room dev host, the
@@ -914,6 +915,10 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             runs.push(run);
         }
         if (!runs.length) return out;
+        // Ids go out in the instance's id alphabet (a keyless local placement's `#n` isn't in it) and come back
+        // under their own names.
+        const alias = new WireIds();
+        for (const run of runs) run.id = alias.out(String(run.id));
         try {
             const r: any = await o.client.post('/dev/initialize', {
                 portal: structure.slug,
@@ -922,9 +927,23 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 context: body.context,
                 instances: runs,
             });
-            Object.assign(out, (r && r.instances) || {});
+            Object.assign(out, alias.back((r && r.instances) || {}));
+            // An id the instance left out of its answer was skipped (it refuses ids it can't take): say that,
+            // instead of the dev host's generic "initialize failed".
+            for (const run of runs) {
+                const id = alias.original(String(run.id));
+                if (!(id in out))
+                    out[id] = {
+                        ok: false,
+                        error: {
+                            status: 502,
+                            code: 'dev_skipped',
+                            message: `The instance skipped this instance id (${id}): it returned no result for it`,
+                        },
+                    };
+            }
         } catch (e: any) {
-            for (const run of runs) out[String(run.id)] = { ok: false, error: errorOf(e) };
+            for (const run of runs) out[alias.original(String(run.id))] = { ok: false, error: errorOf(e) };
         }
         return out;
     }
@@ -981,7 +1000,21 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                             },
                         };
                     }
-                else Object.assign(out, data.instances || {});
+                else {
+                    Object.assign(out, data.instances || {});
+                    for (const i of real) {
+                        const id = typeof i === 'string' ? i : i.id;
+                        if (!(id in out))
+                            out[id] = {
+                                ok: false,
+                                error: {
+                                    status: 502,
+                                    code: 'dev_skipped',
+                                    message: `The instance returned no result for this instance id (${id})`,
+                                },
+                            };
+                    }
+                }
                 // An embed the deployed parent build doesn't import is a 404 on the instance: a new import in a
                 // workspace component. Its server side runs staged instead (the leaf's own script).
                 for (const i of real) {
@@ -1023,7 +1056,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                         input: body.input,
                         context: body.context,
                         options: meta.options || (body.embed && body.embed.options) || {},
-                        instanceId: meta.id || target,
+                        // The same wire name the instance's initialize got (WireIds), so both runs agree.
+                        instanceId: wireId(String(meta.id || target)),
                         embed: body.embed
                             ? { root: target, path: pathOf(body.embed), keys: body.embed.keys || [] }
                             : undefined,
@@ -1241,6 +1275,11 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     JSON.stringify({
                         ...statsJson(),
                         staging: await staging.summary(),
+                        // The instance's own answer (GET rp_forge/dev/status), so agents check instead of guessing
+                        // why a server script didn't run. ?fresh=1 reads it again.
+                        instance: {
+                            serverScriptPreview: await staging.instanceStatus(url.searchParams.get('fresh') === '1'),
+                        },
                         problems: problems(),
                         stage: stageMode
                             ? { url: '/__rpf/stage', component: stageUid, slug: structure.slug }

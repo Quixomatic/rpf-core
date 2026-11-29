@@ -10,7 +10,9 @@ one of rpf's examples (`rpforge examples`). `rpforge check` compiles them on the
 
 - **Files** (`components/@<ns>/<key>/`): `main.tsx` (default export = the component; primitives and utilities export
   named pieces), `server.js` (optional), `options.schema.json` (with `defaults` in `component.json`), `styles.css`
-  (optional), `component.json`. A new widget gets all five; layouts get `styles.css` for their CSS-only options.
+  (optional), `component.json`. A new widget gets all five; layouts get `styles.css` for their CSS-only options. A
+  widget keeps its `server.js` and `serverMode` even when it needs no server data: leave the stub (a blank body is
+  fine), never delete it or drop `serverMode`; no check flags an unused stub.
 - **`component.json`**: `name`, `kind` (widget, primitive, block, layout, utility), `description`, `placeable`
   (widgets), `serverMode` (`on-load` or `on-demand`; absent = none, and `server.js` never runs), `regions` (layouts
   and blocks: `{ name, acceptsContributions }`), `defaults`, `tailwind`. The workspace file says `serverMode`; the

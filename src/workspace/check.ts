@@ -16,6 +16,7 @@ import {
     refusalErrors,
     type MissingReference,
 } from '../plans.ts';
+import { outOfPlanComponents, outOfPlanText } from '../plans-components.ts';
 
 /**
  * workspace_check (.plans/forge-local-workspace.md §5): everything a push would run into, in one report, with
@@ -32,6 +33,8 @@ import {
  *   updateSet   (updateSet: true) the update-set coverage of capture.ts
  *   missingRefs a refused dry run's records that point at records the request doesn't create, with the
  *               unfinished plan phases that mention each page (expected mid-build: plans.ts checkGate)
+ *   warnings    what doesn't stop a push but needs a look: components created outside the plans in progress or
+ *               completed (plans-components.ts, .plans/forge-portal-builder.md §3.6); never part of ok
  */
 
 export interface CheckArgs {
@@ -239,6 +242,13 @@ function missingRefs(dir: string, errors: string[]): MissingRefReport[] {
 
 /* ---------------- The tool ---------------- */
 
+/**
+ * Runs workspace_check (see the module comment): local checks, the push dry run with compiles, optional update-set
+ * coverage, the missing references and the out-of-plan warnings.
+ * @param client the workspace's instance client
+ * @param args the workspace and options
+ * @returns the report (`ok` false when something would stop a push)
+ */
 export async function check(client: ForgeClient, args: CheckArgs): Promise<Record<string, unknown>> {
     const started = Date.now();
     const a = await analyze(args.workspace, client, { full: true });
@@ -301,11 +311,17 @@ export async function check(client: ForgeClient, args: CheckArgs): Promise<Recor
                     : 'create them, or take the records out (or set active: false) until their target exists.')
         );
 
+    // Not a push problem, so not in ok: a component no started plan lists (§3.6, "New component not in the plan").
+    const outOfPlan = outOfPlanComponents(a.dir);
+    const warnings = [outOfPlanText(outOfPlan)].filter(Boolean);
+
     return {
         dir: a.dir,
         portal: a.inst.portal,
         ok: !problems.length,
         problems,
+        warnings: warnings.length ? warnings : undefined,
+        outOfPlan: outOfPlan.components.length ? outOfPlan : undefined,
         missingRefs: missing.length ? missing : undefined,
         hints: hints.length ? hints : undefined,
         status: {

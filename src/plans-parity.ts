@@ -20,9 +20,9 @@ import { evidenceExists, readEvidence } from './compare/evidence.ts';
  * `> check:` line under it holds the status, the evidence and the note, which is a progress-only edit (§6.6) and so
  * never counts as a change since approval.
  *
- * The evidence rule: a look item can only pass with evidence (a ref_compare id, a kept screenshot id, or an image in
- * the workspace) that exists. Behavior and content items may pass on a note (they are checked with dev_act and read
- * on the page).
+ * The evidence rule: a look or content item can only pass with evidence (a ref_compare id, a kept screenshot id, or an
+ * image in the workspace) that exists: what a page looks like and what it says both show on a screenshot. Behavior
+ * items may pass on the note (they are checked with dev_act, which leaves no image).
  */
 
 /** What plan_check takes. */
@@ -107,10 +107,10 @@ export function checkPlanItem(dir: string, input: PlanItemInput): PlanItemResult
     if (!item) throw new ParityError('no_item', `The parity checklist has no item ${input.item}`);
     const evidence = String(input.evidence || '').trim();
     const warnings: string[] = [];
-    if (status === 'pass' && item.kind === 'look' && !evidence)
+    if (status === 'pass' && item.kind !== 'behavior' && !evidence)
         throw new ParityError(
             'evidence_required',
-            `${item.id} is a look item: pass needs evidence (a ref_compare id like cmp-…, a dev_screenshot kept with keep: true, or an image path)`
+            `${item.id} is a ${item.kind} item: pass needs evidence (a ref_compare id like cmp-…, a dev_screenshot kept with keep: true, or an image path)`
         );
     if (evidence) {
         if (!evidenceExists(dir, evidence))
@@ -134,7 +134,7 @@ export function checkPlanItem(dir: string, input: PlanItemInput): PlanItemResult
     const after = parsePlan(next);
     const updated = after.parity.find((p) => p.id === item.id)!;
     if (parityStatus(updated) === 'unverified')
-        warnings.push(`${item.id} reads as unverified: a look item needs evidence to count.`);
+        warnings.push(`${item.id} reads as unverified: a ${item.kind} item needs evidence to count.`);
     const last = after.phases[after.phases.length - 1]?.id || '';
     const phase = updated.phase || last;
     const rel = relative(dir, abs).split(sep).join('/');

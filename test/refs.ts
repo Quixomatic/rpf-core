@@ -23,7 +23,15 @@ import {
     updateRef,
     viewRef,
 } from '../src/refs/refs.ts';
-import { captureTargets, captureUrl, stripScripts, captureProfileDir } from '../src/refs/capture.ts';
+import {
+    captureReference,
+    captureTargets,
+    captureUrl,
+    looksLikeConvertedPath,
+    notFoundReason,
+    stripScripts,
+    captureProfileDir,
+} from '../src/refs/capture.ts';
 import { agentProfileDir, findBrowser } from '../src/dev/agent.ts';
 import { listFiles } from '../src/workspace/layout.ts';
 import { referenceIds } from '../src/plans-check.ts';
@@ -180,6 +188,32 @@ try {
     );
     ok('capture profile is not the agent browser', captureProfileDir(WS) !== agentProfileDir(WS));
 
+    // B9 Run A: Git Bash turned /esc into C:/Program Files/Git/esc, and the 404 page was saved as a capture.
+    ok('converted path: C:/Program Files/Git/esc', looksLikeConvertedPath('C:/Program Files/Git/esc'));
+    ok('converted path: URL-encoded in a path', looksLikeConvertedPath('/C:/Program%20Files/Git/esc'));
+    ok(
+        'converted path: a real path is fine',
+        !looksLikeConvertedPath('/esc') && !looksLikeConvertedPath('https://x.test/esc')
+    );
+    ok(
+        'converted path: refused with the MSYS hint',
+        codeOf(() => captureTargets({ url: 'C:/Program Files/Git/esc' })) === 'bad_url'
+    );
+    let msys = '';
+    try {
+        await captureReference(WS, { url: 'C:/Program Files/Git/esc', instance: true }, { client: null });
+    } catch (e: any) {
+        msys = String(e.message);
+    }
+    ok('converted path: instance capture refused before anything runs', /MSYS_NO_PATHCONV=1/.test(msys), msys);
+    ok('notFoundReason: HTTP 404', /404/.test(notFoundReason(404, {})));
+    ok('notFoundReason: the title', /Page not found/.test(notFoundReason(200, { title: 'Page not found' })));
+    ok('notFoundReason: the heading', !!notFoundReason(200, { title: 'ServiceNow', h1: '404 - Not Found' }));
+    ok(
+        'notFoundReason: a normal page',
+        notFoundReason(200, { title: 'Employee Center', h1: 'How can we help?' }) === ''
+    );
+
     // Capture: a real page in the capture browser
     let browser = '';
     try {
@@ -193,6 +227,23 @@ try {
         const server = createServer((req, res) => {
             cookiesSeen.push(String(req.headers.cookie || ''));
             res.setHeader('content-type', 'text/html');
+            if (req.url === '/missing') {
+                res.end(
+                    '<!doctype html><html><head><title>Page not found</title></head><body><h1>Page not found</h1></body></html>'
+                );
+                return;
+            }
+            if (req.url === '/gone') {
+                res.statusCode = 404;
+                res.end('<!doctype html><html><head><title>Gone</title></head><body>no</body></html>');
+                return;
+            }
+            if (req.url === '/shell') {
+                res.end(`<!doctype html><html><head><title>Shell</title><style>html,body{margin:0;height:100vh;overflow:hidden}
+#scroller{height:100vh;overflow-y:auto}#content{height:2600px;background:linear-gradient(red,blue)}</style></head>
+<body><div id="scroller"><div id="content">long</div></div></body></html>`);
+                return;
+            }
             res.end(`<!doctype html><html><head><title>Fixture page</title>
 <style>@media (prefers-color-scheme: dark){body{background:#111;color:#eee}} header{height:64px;background:rgb(10,20,30);color:white} .card{border-radius:12px;padding:16px}</style>
 </head><body><header><nav><a href="/x">Home</a></nav></header><main><h1>Welcome</h1><div class="card">A card</div><button>Go</button></main>
@@ -253,6 +304,36 @@ try {
             failedLoad = e.code;
         }
         ok('capture: a page that fails to load is an error', failedLoad === 'load_failed', failedLoad);
+        /** A PNG's height from its IHDR chunk. */
+        const pngHeight = (f: string) => readFileSync(f).readUInt32BE(20);
+        let notFound = '';
+        try {
+            await captureUrl(WS, { url: `http://127.0.0.1:${port}/missing`, widths: [800] }, { settleMs: 50 });
+        } catch (e: any) {
+            notFound = e.code;
+        }
+        ok('capture: a "Page not found" page fails the capture', notFound === 'not_found', notFound);
+        let gone = '';
+        try {
+            await captureUrl(WS, { url: `http://127.0.0.1:${port}/gone`, widths: [800] }, { settleMs: 50 });
+        } catch (e: any) {
+            gone = e.code;
+        }
+        ok('capture: an HTTP 404 fails the capture', gone === 'not_found', gone);
+        const vp = await captureUrl(
+            WS,
+            { url: `http://127.0.0.1:${port}/shell`, widths: [800], id: 'shell-vp' },
+            { settleMs: 50 }
+        );
+        const fp = await captureUrl(
+            WS,
+            { url: `http://127.0.0.1:${port}/shell`, widths: [800], id: 'shell-full', fullPage: true },
+            { settleMs: 50 }
+        );
+        const hv = pngHeight(join(WS, 'references', vp.id, '800-light.png'));
+        const hf = pngHeight(join(WS, 'references', fp.id, '800-light.png'));
+        ok('capture: default is the viewport for an inner-scrolling shell', hv === 900, String(hv));
+        ok('capture: fullPage grows past the inner scroller', hf >= 2600 && fp.fullPage === true, String(hf));
         server.close();
     }
 } finally {

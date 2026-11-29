@@ -31,16 +31,22 @@ export const PLANS_DIR = '.plans';
 const KINDS = new Set(['widget', 'primitive', 'block', 'layout', 'utility']);
 
 /**
+ * The parity checklist size a multi-page plan should reach: two items per page (a desktop and a phone width), capped
+ * at the twelve §12.1 asks of the HR acceptance plan.
+ */
+export const PARITY_MIN = 12;
+
+/**
  * The plan format, as the agent prompts and tool descriptions state it (one text for Forge, the CLI and the MCP).
  */
 export const PLAN_FORMAT = `A plan is \`.plans/<slug>.md\`: its first line is \`${PLAN_MARKER}\`, then \`# <title>\` and these sections (leave out the ones that don't apply):
 - \`## Summary\`
 - \`## References\`: reference ids from references/index.json, each with what to match (look, behavior, content)
-- \`## Pages\`: a table \`| Route | Purpose | Pattern | Primitives | Data |\`. Pattern is a find_pattern id, or \`new: <why no pattern fits, 8+ words>\`; Data is \`table · \\\`encoded query\\\`\`
+- \`## Pages\`: a table \`| Route | Purpose | Pattern | Primitives | Data |\`. Pattern is a find_pattern id, or \`new: <why no pattern fits, 8+ words>\`; Data is \`table · \\\`encoded query\\\`\` with the query the page's widgets really run (a "my" page filters on the user, e.g. \`opened_for=javascript:gs.getUserID()\`), \`table · from the URL\` for a record page, or \`—\`
 - \`## Components\`: new components only, \`| Id | Kind | Starts from | Why | Owner |\` (kind: widget, primitive, block, layout or utility; Starts from: the example or template)
-- \`## Data\`: \`| Table | Query | Roles |\`, every encoded query checked with data_query (no invalid terms)
+- \`## Data\`: \`| Table | Query | Roles |\`, every encoded query checked with data_query (no invalid terms). A query data_query can't run because of a cross-scope fence stays in the table (a query_scope_fenced warning, not an error): never move a query into prose to pass the check
 - \`## Phases\`: \`### Phase 1: <name>\`, then items \`- [ ] P1.1 <what> (owner: <who>)\`; phase and item ids are unique; the owner is \`parent\` or a sub-agent's name (sub-agents own component folders; portal.mjs, themes, .plans/ and pushes stay with the parent)
-- \`## Parity checklist\`: \`- [ ] C1 [ref: <reference id> @1440] <what to match>\`; inside the brackets optionally \`dark\` and the route (\`[ref: esc-home @1440 dark /hr]\`); after them optionally \`(phase 2)\` (the phase it gates; untagged items gate the last phase) and the kind \`look:\`, \`behavior:\` or \`content:\` (default look). Results are recorded with plan_check, which ticks the box and writes a \`> check: pass · evidence cmp-… · note\` line under the item
+- \`## Parity checklist\`: \`- [ ] C1 [ref: <reference id> @1440] <what to match>\`; inside the brackets optionally \`dark\` and the route (\`[ref: esc-home @1440 dark /hr]\`); after them optionally \`(phase 2)\` (the phase it gates; untagged items gate the last phase) and the kind \`look:\`, \`behavior:\` or \`content:\` (default look). Results are recorded with plan_check, which ticks the box and writes a \`> check: pass · evidence cmp-… · note\` line under the item; never tick a box by hand. A look or content item passes only with evidence (a ref_compare id, a dev_screenshot kept with keep: true, or an image path); a behavior item may pass on its recorded check line. A multi-page plan has at least ${PARITY_MIN} items (two per page up to ${PARITY_MIN}) covering a desktop and a phone width, dark mode and the look
 - \`## Out of scope / risks\``;
 
 /** One problem the checks found. */
@@ -86,6 +92,10 @@ export interface PlanPage {
     /** The reason after `new:`. */
     reason: string;
     line: number;
+    /** The Data cell as written (code marks dropped), '' when empty or '—'. */
+    data: string;
+    /** The table the Data cell names first ('' when none). */
+    dataTable: string;
 }
 
 /** A row of the Components table. */
@@ -104,6 +114,10 @@ export interface PlanQuery {
     query: string;
     line: number;
     section: string;
+    /** The page the query belongs to (Pages' Data column); absent in the Data section. */
+    route?: string;
+    /** That page's purpose. */
+    purpose?: string;
 }
 
 /** What a parity item checks (§9.4): how it looks, how it behaves, what it says. */
@@ -156,6 +170,11 @@ export interface ParsedPlan {
     parity: PlanParityItem[];
     /** Checklist lines (`- [ ]`) under Phases that have no id, for the id check. */
     unnamedItems: { line: number; text: string }[];
+    /**
+     * Tables the Data section names outside its table next to filter words ("`sn_hr_core_case` … the filter is …"): a
+     * query written as prose, which the query checks never see.
+     */
+    proseQueries: { table: string; line: number }[];
 }
 
 /**
@@ -357,6 +376,9 @@ const emptyRow = (c: string[]) => c.every((x) => !plain(x) || /^(—|-|–|none|
 /** A table name as the platform spells it. */
 const TABLE_RE = /^[a-z0-9_]{2,80}$/;
 
+/** Words that say a line of prose describes a filter (a query written as text instead of an encoded query). */
+const PROSE_FILTER_RE = /\b(filter|query|queries|encoded|condition|where)\b|=|\^|\bLIKE\b|\bis me\b|DYNAMIC/i;
+
 /**
  * The (table, query) pairs in a text: `table · \`query\`` (the Pages Data column) or two code spans, the first a table.
  * @param text a cell or a bullet line
@@ -394,6 +416,7 @@ export function parsePlan(markdown: string): ParsedPlan {
         phases: [],
         parity: [],
         unnamedItems: [],
+        proseQueries: [],
     };
     // Split into level-2 sections, skipping code fences (a fenced `## x` isn't a heading).
     const bySection = new Map<string, { text: string; line: number }[]>();
@@ -431,17 +454,28 @@ export function parsePlan(markdown: string): ParsedPlan {
                 const isNew = /^`?\s*new\s*:/i.test(raw.trim());
                 const spans = [...raw.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim());
                 const id = isNew ? '' : (spans[0] ?? plain(raw).split(/\s+/)[0] ?? '').replace(/^pat\//, '');
-                plan.pages.push({
+                const dataCell = iData >= 0 ? (r.cells[iData] ?? '') : '';
+                const data = emptyRow([dataCell]) ? '' : plain(dataCell);
+                const bare = data.split(/[·|:(]/)[0]!.trim();
+                const page: PlanPage = {
                     route: plain(r.cells[iRoute >= 0 ? iRoute : 0]),
                     purpose: plain(iPurpose >= 0 ? r.cells[iPurpose] : ''),
                     pattern: id,
                     isNew,
                     reason: isNew ? plain(raw.replace(/^`?\s*new\s*:/i, '')) : '',
                     line: r.line,
-                });
-                if (iData >= 0)
-                    for (const q of queriesIn(r.cells[iData] ?? ''))
-                        plan.queries.push({ ...q, line: r.line, section: pages.key });
+                    data,
+                    dataTable: TABLE_RE.test(bare) ? bare : '',
+                };
+                plan.pages.push(page);
+                for (const q of queriesIn(dataCell))
+                    plan.queries.push({
+                        ...q,
+                        line: r.line,
+                        section: pages.key,
+                        route: page.route,
+                        purpose: page.purpose,
+                    });
             }
         }
     }
@@ -488,6 +522,12 @@ export function parsePlan(markdown: string): ParsedPlan {
         for (const l of data.lines)
             if (/^\s*[-*+]\s/.test(l.text))
                 for (const q of queriesIn(l.text)) plan.queries.push({ ...q, line: l.line, section: data.key });
+        // Prose outside the table that names a table next to filter words: a query moved out of the checks' reach.
+        for (const l of data.lines) {
+            if (l.text.trim().startsWith('|') || queriesIn(l.text).length) continue;
+            const named = l.text.match(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/);
+            if (named && PROSE_FILTER_RE.test(l.text)) plan.proseQueries.push({ table: named[1]!, line: l.line });
+        }
     }
 
     const phases = section(/^phases\b/);
@@ -566,6 +606,23 @@ export interface QueryCheck {
     invalidTerms: string[];
     /** The call failed (the table doesn't exist, the user can't read it, the instance was down). */
     error?: string;
+    /**
+     * The call was refused by a cross-scope fence (React Portal's scope may not read the table), not by the query.
+     * The checks warn (`query_scope_fenced`) instead of failing, so the query stays in the plan where it can be read.
+     * Set by whoever runs the query (isScopeFenceError); how such tables get read is still being designed.
+     */
+    fenced?: boolean;
+}
+
+/**
+ * Whether a data_query failure is the platform's cross-scope fence rather than a problem with the query: the scoped
+ * GlideRecord refuses the table (ScopeAccessNotGrantedException, "Illegal access to …", "cross-scope" messages).
+ * @param error the failure's message
+ */
+export function isScopeFenceError(error: string | undefined): boolean {
+    return /ScopeAccessNotGranted|cross[- ]scope|Illegal access to|scope access|not accessible from scope/i.test(
+        String(error || '')
+    );
 }
 
 /** What the checks need to know beyond the file. */
@@ -581,6 +638,11 @@ export interface PlanCheckContext {
     queries: Map<string, QueryCheck> | null;
     /** Where query results came from, for the message: 'chat' (Forge) or 'live' (the CLI and the MCP). */
     querySource?: 'chat' | 'live';
+    /**
+     * Whether a parity item's evidence (cmp-…, shot-…, an image path) exists in the workspace; absent when the caller
+     * can't tell (the evidence is then taken as named).
+     */
+    evidenceExists?: (evidence: string) => boolean;
 }
 
 /**
@@ -596,6 +658,167 @@ export function queryKey(table: string, query: string): string {
 
 /** The words of a reason. */
 const words = (s: string) => s.split(/\s+/).filter((w) => /[a-z0-9]/i.test(w)).length;
+
+/** Query terms that only say "the usual rows" (active, published, an order): they describe no page in particular. */
+const GENERIC_TERM_RE =
+    /^(active=(true|1)|active!=(false|0)|workflow_state=published|sys_idISNOTEMPTY|ORDERBY(DESC)?[a-z0-9_.]+)$/i;
+
+/** A term (or a value) that ties a query to the signed-in user. */
+const USER_TERM_RE = /gs\.getUserID|gs\.getUser\b|gs\.getUserName|javascript:\s*gs\.|DYNAMIC|getMyGroups|\bme\b/i;
+
+/** A page that is about the signed-in user ("My cases", "my profile", "your requests"). */
+const USER_PAGE_RE = /\b(my|mine|own|your)\b|\bprofile\b|signed-in|logged-in|current user/i;
+
+/** A Data cell that says the record comes from the page's URL (a record page has no encoded query). */
+const FROM_URL_RE = /\b(url|route|params?|sys[_-]?id)\b/i;
+
+/**
+ * The terms of an encoded query (split on ^, ^OR and ^NQ), without empties.
+ * @param query the encoded query
+ */
+function queryTerms(query: string): string[] {
+    return String(query || '')
+        .split(/\^NQ|\^OR|\^/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+}
+
+/**
+ * Checks that the plan's queries describe the pages they belong to, where that can be told from the text (warnings):
+ * - `query_generic`: every term is generic (`active=true`, `workflow_state=published`, an order), so the query
+ *   says nothing about what the page shows (a filler written to pass the query check);
+ * - `query_unrelated`: a page about the signed-in user ("My cases", "My profile") whose query has no user term;
+ * - `page_data_prose`: a Pages row whose Data names a table with no encoded query, while the Data section has none
+ *   for that table either (and it isn't a record read from the URL);
+ * - `query_in_prose`: the Data section describes a table's filter in prose instead of its table.
+ * @param plan the parsed plan
+ * @returns the problems
+ */
+export function checkQueryFit(plan: ParsedPlan): PlanProblem[] {
+    const out: PlanProblem[] = [];
+    const warn = (code: string, section: string, line: number, message: string) =>
+        out.push({ severity: 'warning', code, section, line, message });
+    const generic = new Set<string>();
+    for (const q of plan.queries) {
+        const terms = queryTerms(q.query);
+        const label = q.route ? `${q.route}: ${q.table} · ${q.query}` : `${q.table} · ${q.query}`;
+        const pageText = `${q.route || ''} ${q.purpose || ''}`;
+        const onlyGeneric = terms.length > 0 && terms.every((t) => GENERIC_TERM_RE.test(t));
+        // Only a generic query on a "my" page: a home page mixing "my cases" with a knowledge query is fine.
+        if (q.route && onlyGeneric && USER_PAGE_RE.test(pageText) && !USER_TERM_RE.test(q.query))
+            warn(
+                'query_unrelated',
+                q.section,
+                q.line,
+                `${label}: the page is about the signed-in user, but the query has no user term (javascript:gs.getUserID(), a DYNAMIC filter). Write the query the page's widgets run.`
+            );
+        else if (onlyGeneric) {
+            const key = queryKey(q.table, q.query) + '|' + (q.route || '');
+            if (generic.has(key)) continue;
+            generic.add(key);
+            warn(
+                'query_generic',
+                q.section,
+                q.line,
+                `${label}: only generic terms (active, published, an order), so it doesn't say what ${q.route ? 'this page' : 'the portal'} shows. Write the filter the widget runs, \`${q.table} · from the URL\` for a record page, or "—" when the widget picks its own rows.`
+            );
+        }
+    }
+    const queried = new Set(plan.queries.map((q) => q.table));
+    for (const p of plan.pages) {
+        if (!p.dataTable || queried.has(p.dataTable) || FROM_URL_RE.test(p.data)) continue;
+        warn(
+            'page_data_prose',
+            'Pages',
+            p.line,
+            `${p.route || `line ${p.line}`}: Data names ${p.dataTable} without an encoded query, and the Data section has none for it. Write "${p.dataTable} · \`<encoded query>\`"; a query data_query can't run stays in the plan (a warning), never in prose.`
+        );
+    }
+    for (const q of plan.proseQueries) {
+        if (queried.has(q.table)) continue;
+        warn(
+            'query_in_prose',
+            'Data',
+            q.line,
+            `${q.table}: its filter is described in prose, so no check sees it. Put it in the Data table as an encoded query (a cross-scope table becomes a query_scope_fenced warning, not an error).`
+        );
+    }
+    return out;
+}
+
+/**
+ * Why a parity item's recorded state doesn't hold up (§9.4), or null when it does: a ticked box without a
+ * plan_check result, a pass on a look or content item without evidence (behavior items may pass on their check line,
+ * dev_act leaves no image), evidence that doesn't exist in the workspace.
+ * @param p the item
+ * @param exists whether evidence exists (absent: not checked)
+ */
+export function parityEvidenceProblem(
+    p: PlanParityItem,
+    exists?: (evidence: string) => boolean
+): { code: string; message: string } | null {
+    if (!p.check)
+        return p.done
+            ? {
+                  code: 'parity_unrecorded',
+                  message:
+                      'ticked without a recorded result. Record it with plan_check (pass needs evidence: a ref_compare id, a kept dev_screenshot or an image path).',
+              }
+            : null;
+    if (p.check.status !== 'pass') return null;
+    if (!p.check.evidence)
+        return p.kind === 'behavior'
+            ? null
+            : {
+                  code: 'parity_evidence',
+                  message: `a ${p.kind} item passed without evidence. Record it again with plan_check and a ref_compare id, a dev_screenshot kept with keep: true, or an image path.`,
+              };
+    if (exists && !exists(p.check.evidence))
+        return {
+            code: 'parity_evidence_missing',
+            message: `the evidence ${p.check.evidence} isn't in this workspace (.forge/compare/, kept screenshots or an image file).`,
+        };
+    return null;
+}
+
+/**
+ * Warnings about the checklist as a whole: too few items for the pages (two per page up to PARITY_MIN), no phone or
+ * no desktop width, no dark item, no look item, or no checklist at all while the plan has references.
+ * @param plan the parsed plan
+ * @param referenceIds the workspace's reference ids
+ * @returns the problems
+ */
+export function checkParityCoverage(plan: ParsedPlan, referenceIds: string[]): PlanProblem[] {
+    const out: PlanProblem[] = [];
+    const hasRefs = (referenceIds || []).length > 0 || plan.sections.some((s) => /^references\b/i.test(s.title));
+    if (!plan.pages.length || !hasRefs) return out;
+    const head = plan.sections.find((s) => /^parity\b/i.test(s.title));
+    const line = head ? head.line : 0;
+    const warn = (code: string, message: string) =>
+        out.push({ severity: 'warning', code, section: 'Parity checklist', line, message });
+    const min = Math.min(PARITY_MIN, plan.pages.length * 2);
+    const n = plan.parity.length;
+    if (!n) {
+        warn(
+            'parity_missing',
+            `The plan has references but no parity checklist: add at least ${min} items (\`- [ ] C1 [ref: <id> @1440] …\`).`
+        );
+        return out;
+    }
+    if (n < min)
+        warn(
+            'parity_few',
+            `The parity checklist has ${n} item${n === 1 ? '' : 's'}; ${plan.pages.length} pages need at least ${min} (each page at a desktop and a phone width, with reference ids).`
+        );
+    const widths = plan.parity.map((p) => p.width || 0).filter(Boolean);
+    if (!widths.some((w) => w >= 1024) || !widths.some((w) => w <= 480))
+        warn('parity_widths', 'Check at a desktop width (@1440) and a phone width (@390): the checklist misses one.');
+    if (!plan.parity.some((p) => p.mode === 'dark'))
+        warn('parity_dark', 'No item checks dark mode: add one (`[ref: <id> @1440 dark]`).');
+    if (!plan.parity.some((p) => p.kind === 'look'))
+        warn('parity_look', 'Every item is content or behavior: add look items (layout, spacing, type, color).');
+    return out;
+}
 
 /**
  * Runs the plan checks (§6.5): pattern ids or justified `new:` pages, complete new-component rows, data queries
@@ -710,6 +933,14 @@ export function checkPlan(plan: ParsedPlan, c: PlanCheckContext): PlanProblem[] 
                     ? `${label}: data_query didn't answer for it.`
                     : `${label}: check it with data_query in this chat first.`
             );
+        else if (r.fenced || (r.error && isScopeFenceError(r.error)))
+            add(
+                'warning',
+                'query_scope_fenced',
+                q.section,
+                q.line,
+                `${label}: data_query can't read ${q.table} across the scope fence, so the query isn't validated. Keep it here as written; check its fields with describe_table.`
+            );
         else if (r.error) add('error', 'query_failed', q.section, q.line, `${label}: data_query failed (${r.error}).`);
         else if (r.invalidTerms.length)
             add(
@@ -720,6 +951,8 @@ export function checkPlan(plan: ParsedPlan, c: PlanCheckContext): PlanProblem[] 
                 `${label}: invalid terms ${r.invalidTerms.map((t) => `\`${t}\``).join(', ')} (the platform drops them silently).`
             );
     }
+
+    out.push(...checkQueryFit(plan));
 
     const refs = new Set(c.referenceIds);
     const parityIds = new Set<string>();
@@ -753,7 +986,10 @@ export function checkPlan(plan: ParsedPlan, c: PlanCheckContext): PlanProblem[] 
                 p.line,
                 `${label}: give the width it is compared at (@1440).`
             );
+        const evidence = parityEvidenceProblem(p, c.evidenceExists);
+        if (evidence) add('error', evidence.code, 'Parity checklist', p.line, `${label}: ${evidence.message}`);
     }
+    out.push(...checkParityCoverage(plan, c.referenceIds));
 
     const phaseIds = new Set<string>();
     const itemIds = new Set<string>();
@@ -816,20 +1052,24 @@ export function formatCheckLine(c: Omit<ParityCheck, 'line'>): string {
     return ['> check: ' + c.status, c.evidence ? `evidence ${c.evidence}` : '', c.at, note].filter(Boolean).join(' · ');
 }
 
-/** Where a parity item stands: its recorded result, or open; a look item ticked by hand without evidence is unverified. */
+/**
+ * Where a parity item stands: its recorded result, or open; a pass without the evidence it needs, and any box ticked by
+ * hand without a recorded result, is unverified.
+ */
 export type ParityStatus = 'pass' | 'fail' | 'n/a' | 'open' | 'unverified';
 
 /**
- * A parity item's status for the Build plan tab and the gate (§9.4: pass needs evidence for look items).
+ * A parity item's status for the Build plan tab and the gate (§9.4): look and content items pass only with evidence,
+ * behavior items on their recorded check line (dev_act leaves no image); a hand tick without a check line counts for
+ * nothing.
  * @param p the item
  */
 export function parityStatus(p: PlanParityItem): ParityStatus {
     if (p.check) {
-        if (p.check.status === 'pass' && p.kind === 'look' && !p.check.evidence) return 'unverified';
+        if (p.check.status === 'pass' && p.kind !== 'behavior' && !p.check.evidence) return 'unverified';
         return p.check.status;
     }
-    if (!p.done) return 'open';
-    return p.kind === 'look' ? 'unverified' : 'pass';
+    return p.done ? 'unverified' : 'open';
 }
 
 /**

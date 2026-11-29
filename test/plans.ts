@@ -11,6 +11,8 @@ import {
     PLAN_MARKER,
     checkGate,
     checkPlan,
+    isScopeFenceError,
+    parityStatus,
     implementPrompt,
     isPlanMarkdown,
     isPlanPath,
@@ -25,9 +27,11 @@ import {
     planTitle,
     progressOnly,
     queryKey,
+    type QueryCheck,
     withPlanMarker,
 } from '../src/plans.ts';
 import { checkPlanFile, referenceIds } from '../src/plans-check.ts';
+import { createdComponents, outOfPlanComponents, outOfPlanText, planProgress } from '../src/plans-components.ts';
 import { listFiles } from '../src/workspace/layout.ts';
 
 let failed = 0;
@@ -62,7 +66,7 @@ An HR portal.
 ## Data
 | Table | Query | Roles |
 |---|---|---|
-| sn_hr_core_case | \`active=true\` | employee |
+| sn_hr_core_case | \`active=true^state!=7\` | employee |
 
 ## Phases
 ### Phase 1: Shell and home
@@ -74,6 +78,10 @@ An HR portal.
 ## Parity checklist
 - [ ] C1 [ref: esc-home @1440] header: logo left, search center
 - [ ] C2 [ref: esc-home @390] mobile header
+- [ ] C3 [ref: esc-home @1440 dark] dark header
+- [ ] C4 [ref: esc-home @1440 /cases] content: the list columns
+- [ ] C5 [ref: esc-home @390 /cases] behavior: a row opens the case
+- [ ] C6 [ref: esc-home @390 /profile] profile stacks
 
 ## Out of scope / risks
 - Approvals.
@@ -82,9 +90,9 @@ An HR portal.
 const GOOD_CONTEXT = {
     patternIds: ['home-search', 'list-page'],
     referenceIds: ['esc-home'],
-    queries: new Map([
+    queries: new Map<string, QueryCheck>([
         [queryKey('sn_hr_core_case', 'opened_for=javascript:gs.getUserID()^active=true'), { invalidTerms: [] }],
-        [queryKey('sn_hr_core_case', 'active=true'), { invalidTerms: [] }],
+        [queryKey('sn_hr_core_case', 'active=true^state!=7'), { invalidTerms: [] }],
     ]),
     querySource: 'chat' as const,
 };
@@ -126,7 +134,7 @@ ok(
 ok('parse: item owner', plan.phases[0]!.items[0]!.owner === 'main');
 ok(
     'parse: parity refs and widths',
-    plan.parity.length === 2 && plan.parity[0]!.ref === 'esc-home' && plan.parity[1]!.width === 390
+    plan.parity.length === 6 && plan.parity[0]!.ref === 'esc-home' && plan.parity[1]!.width === 390
 );
 ok('phaseDone: open items → not done', !phaseDone(plan.phases[0]!));
 
@@ -171,7 +179,7 @@ ok(
         ...GOOD_CONTEXT,
         queries: new Map([
             ...GOOD_CONTEXT.queries,
-            [queryKey('sn_hr_core_case', 'active=true'), { invalidTerms: ['activ=true'] }],
+            [queryKey('sn_hr_core_case', 'active=true^state!=7'), { invalidTerms: ['activ=true'] }],
         ]),
     }).includes('query_invalid')
 );
@@ -326,6 +334,104 @@ ok(
     ok('checkGate: ok false without problems blocks', checkGate({ ok: false }, bp, '2').blocking.length === 1);
 }
 
+// B9 Run A: the gamed plan (filler queries, a query moved to prose, passes without evidence, a short checklist).
+{
+    const RUN_A = `${PLAN_MARKER}
+# HR employee portal
+
+## References
+- esc-home (content)
+
+## Pages
+| Route | Purpose | Pattern | Primitives | Data |
+|---|---|---|---|---|
+| home | Greeting, my active HR cases, HR knowledge | home-search | x | sn_hr_core_case · my active cases (query under Data) |
+| case | One HR case | list-page | x | sn_hr_core_case · the URL's table + sys_id |
+| kb/article | One article | list-page | x | kb_knowledge · \`workflow_state=published\` |
+| profile | My profile | list-page | x | sys_user · \`active=true\` (the widget reads the session user) |
+
+## Data
+| Table | Query | Roles |
+|---|---|---|
+| sys_user | \`active=true\` | self |
+
+> **HR cases** (\`sn_hr_core_case\`): the filter is opened_for is me OR subject_person is me.
+
+## Phases
+### Phase 1: All
+- [x] P1.1 Build
+
+## Parity checklist
+- [x] C1 [ref: esc-home @1440 /home] content: the home offers a search
+  > check: pass · 2026-11-29T05:27:27Z · looked fine
+- [x] C2 [ref: esc-home @390 /home] behavior: the sidebar opens as a sheet
+  > check: pass · 2026-11-29T05:27:27Z · opened it with dev_act
+- [x] C3 [ref: esc-home @390 /home] look: phone header
+- [x] C4 [ref: esc-home @1440 /case] content: the case header
+  > check: pass · evidence shot-nope · 2026-11-29T05:27:27Z · seen
+`;
+    const ctx = {
+        patternIds: ['home-search', 'list-page'],
+        referenceIds: ['esc-home'],
+        queries: new Map<string, QueryCheck>([
+            [queryKey('kb_knowledge', 'workflow_state=published'), { invalidTerms: [] }],
+            [queryKey('sys_user', 'active=true'), { invalidTerms: [] }],
+        ]),
+        querySource: 'chat' as const,
+        evidenceExists: (e: string) => e !== 'shot-nope',
+    };
+    const p = checkPlan(parsePlan(RUN_A), ctx);
+    const has = (code: string, re?: RegExp) => p.some((x) => x.code === code && (!re || re.test(x.message)));
+    ok('run A: a "my" page with only active=true is unrelated', has('query_unrelated', /profile/), p);
+    ok('run A: a one-article page with only published is generic', has('query_generic', /kb\/article/), p);
+    ok('run A: the home Data moved to prose', has('page_data_prose', /home/), p);
+    ok('run A: a record read from the URL is not prose', !has('page_data_prose', /^case/));
+    ok('run A: the Data note holding a filter is prose', has('query_in_prose', /sn_hr_core_case/), p);
+    ok(
+        'run A: a content pass without evidence is an error',
+        p.some((x) => x.code === 'parity_evidence' && x.severity === 'error' && /C1/.test(x.message))
+    );
+    ok('run A: a behavior pass on its check line is fine', !p.some((x) => /^C2/.test(x.message)));
+    ok('run A: a hand tick without a check line is an error', has('parity_unrecorded', /C3/), p);
+    ok('run A: evidence that does not exist is an error', has('parity_evidence_missing', /C4/), p);
+    ok('run A: a short checklist warns', has('parity_few', /4 items; 4 pages need at least 8/), p);
+    ok('run A: no dark item warns', has('parity_dark'));
+    const fenced = checkPlan(
+        parsePlan(
+            RUN_A.replace(
+                '| sys_user | `active=true` | self |',
+                '| sn_hr_core_case | `opened_for=javascript:gs.getUserID()` | self |'
+            )
+        ),
+        {
+            ...ctx,
+            queries: new Map([
+                ...ctx.queries,
+                [
+                    queryKey('sn_hr_core_case', 'opened_for=javascript:gs.getUserID()'),
+                    {
+                        invalidTerms: [],
+                        error: 'HTTP 500 Illegal access to getter method getMessage in class com.glide.script.fencing.ScopeAccessNotGrantedException',
+                    },
+                ],
+            ]),
+        }
+    );
+    ok(
+        'fenced: a cross-scope refusal is a warning, not query_failed',
+        fenced.some((x) => x.code === 'query_scope_fenced' && x.severity === 'warning') &&
+            !fenced.some((x) => x.code === 'query_failed'),
+        fenced
+    );
+    ok('fenced: the table query satisfies the home row', !fenced.some((x) => x.code === 'page_data_prose'));
+    ok('isScopeFenceError: a plain 404 is not a fence', !isScopeFenceError('HTTP 404 no such table'));
+    ok(
+        'parityStatus: a content pass without evidence is unverified',
+        parityStatus(parsePlan(RUN_A).parity[0]!) === 'unverified'
+    );
+    ok('parityStatus: a behavior pass on a note counts', parityStatus(parsePlan(RUN_A).parity[1]!) === 'pass');
+}
+
 // Files: the skip list, the references index, the offline file check.
 const TMP = mkdtempSync(join(tmpdir(), 'forge-plans-'));
 try {
@@ -363,6 +469,38 @@ try {
         missing = (e as Error).message;
     }
     ok('checkPlanFile: a missing file throws', /no such file/.test(missing));
+
+    // Out-of-plan components (§3.6): a folder created after the pull that no started plan lists.
+    const comp = (root: string, uid: string) => {
+        const [ns, key] = uid.split('/');
+        mkdirSync(join(root, 'components', `@${ns}`, key!), { recursive: true });
+        writeFileSync(join(root, 'components', `@${ns}`, key!, 'main.tsx'), 'export default () => null;\n');
+    };
+    comp(join(TMP, '.forge', 'base'), 'x_acme/old-card');
+    comp(TMP, 'x_acme/old-card');
+    comp(TMP, 'hr/greeting');
+    comp(TMP, 'x_acme/section-heading');
+    ok(
+        'createdComponents: folders the base lacks',
+        createdComponents(TMP).join() === 'hr/greeting,x_acme/section-heading'
+    );
+    ok('planProgress: a plan with nothing ticked is a draft', planProgress(parsePlan(GOOD)) === 'draft');
+    ok('outOfPlanComponents: nothing while every plan is a draft', outOfPlanComponents(TMP).components.length === 0);
+    const started = GOOD.replace('- [ ] P1.1', '- [x] P1.1');
+    writeFileSync(join(TMP, '.plans', 'hr.md'), started);
+    const oop = outOfPlanComponents(TMP);
+    ok(
+        'outOfPlanComponents: an unlisted component of a plan in progress',
+        oop.components.join() === 'x_acme/section-heading' && oop.plans[0]?.progress === 'in progress',
+        oop
+    );
+    const r2 = await checkPlanFile('.plans/hr.md', { dir: TMP, client: null, offline: true });
+    ok(
+        'checkPlanFile: component_not_in_plan warning',
+        r2.problems.some((p) => p.code === 'component_not_in_plan' && /section-heading/.test(p.message)),
+        r2.problems
+    );
+    ok('outOfPlanText names the component', /section-heading/.test(outOfPlanText(oop)));
 } finally {
     rmSync(TMP, { recursive: true, force: true });
 }

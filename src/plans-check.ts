@@ -4,7 +4,17 @@ import type { ForgeClient } from './client.ts';
 import { dataQuery } from './discover/data.ts';
 import { hasFeature, instanceInfo } from './discover/instance.ts';
 import { loadInstancePatterns, workspacePatterns } from './discover/patterns.ts';
-import { checkPlan, parsePlan, queryKey, type ParsedPlan, type PlanProblem, type QueryCheck } from './plans.ts';
+import {
+    checkPlan,
+    isScopeFenceError,
+    parsePlan,
+    queryKey,
+    type ParsedPlan,
+    type PlanProblem,
+    type QueryCheck,
+} from './plans.ts';
+import { outOfPlanProblems } from './plans-components.ts';
+import { evidenceExists } from './compare/evidence.ts';
 
 /**
  * The plan checks with their inputs gathered (.plans/forge-portal-builder.md §6.5): the pattern ids find_pattern knows
@@ -80,7 +90,9 @@ export async function runPlanQueries(client: ForgeClient, plan: ParsedPlan): Pro
             const r: any = await dataQuery(client, { table: q.table, query: q.query, limit: 1 });
             out.set(key, { invalidTerms: Array.isArray(r?.invalidTerms) ? r.invalidTerms.map(String) : [] });
         } catch (e) {
-            out.set(key, { invalidTerms: [], error: String((e as Error)?.message || e).split('\n')[0] });
+            const error = String((e as Error)?.message || e).split('\n')[0]!;
+            // A cross-scope refusal says nothing about the query itself: the checks warn instead of failing.
+            out.set(key, { invalidTerms: [], error, ...(isScopeFenceError(error) ? { fenced: true } : {}) });
         }
     }
     return out;
@@ -120,16 +132,19 @@ export async function checkPlanFile(
     const client = o.offline ? null : o.client;
     const facts = await planContext(o.dir, client);
     const queries = client ? await runPlanQueries(client, plan) : null;
+    const rel = relative(o.dir || '.', abs)
+        .split(sep)
+        .join('/');
     const problems = checkPlan(plan, {
         patternIds: facts.patternIds,
         referenceIds: facts.referenceIds,
         queries,
         querySource: 'live',
+        evidenceExists: (ev) => evidenceExists(o.dir || '.', ev),
     });
+    // Components the workspace gained outside this plan (and every other started plan), once it is under way.
+    problems.push(...outOfPlanProblems(o.dir || '.', rel, plan));
     const errors = problems.filter((p) => p.severity === 'error').length;
-    const rel = relative(o.dir || '.', abs)
-        .split(sep)
-        .join('/');
     return {
         path: rel.startsWith('..') ? abs : rel,
         title: plan.title,

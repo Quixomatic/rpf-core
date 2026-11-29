@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { FORGE_DIR } from '../workspace/layout.ts';
+import { devRouteUrl } from './stage-protocol.ts';
 
 /**
  * Agent hooks for `rpf dev` (.plans/rpf-dev-and-forge.md D7): open a route of a running dev server in a headless
@@ -123,6 +124,19 @@ export function findBrowser(): string {
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void };
 
+/** How long a protocol call may wait for its reply by default (ms). */
+export const CDP_TIMEOUT_MS = 30_000;
+
+/** Calls that can legitimately take longer than the default (a slow page load, a large full-page capture). */
+const SLOW_METHODS: Record<string, number> = {
+    'Page.navigate': 60_000,
+    'Page.captureScreenshot': 60_000,
+    'Accessibility.getFullAXTree': 60_000,
+};
+
+/** The start of the error a call that got no reply in time rejects with (DevPage.waitIdle looks for it). */
+export const BLOCKED_PREFIX = 'The page is blocked or not answering';
+
 /** A minimal DevTools protocol client over one browser WebSocket (flat sessions). */
 class Cdp {
     private seq = 0;
@@ -131,8 +145,10 @@ class Cdp {
     constructor(private ws: WebSocket) {
         ws.addEventListener('message', (ev: MessageEvent) => {
             const m = JSON.parse(String(ev.data));
-            if (m.id && this.pending.has(m.id)) {
-                const p = this.pending.get(m.id)!;
+            if (m.id) {
+                // A reply. One that comes after its call timed out has no taker and is dropped.
+                const p = this.pending.get(m.id);
+                if (!p) return;
                 this.pending.delete(m.id);
                 if (m.error) p.reject(new Error(`${m.error.message} (${m.error.code})`));
                 else p.resolve(m.result);
@@ -144,11 +160,42 @@ class Cdp {
         });
     }
 
-    /** One protocol call; sessionId targets a page. */
-    send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
+    /**
+     * One protocol call; sessionId targets a page. Every call has a deadline: a page held by an open dialog or an
+     * endless script never answers, and without one every later call would queue behind it forever.
+     * @param method the protocol method
+     * @param params its parameters
+     * @param sessionId the page session (none: the browser)
+     * @param timeoutMs the reply deadline (default 30 s; 60 s for navigation, screenshots and the AX tree; 0 = none)
+     * @returns the call's result
+     */
+    send(method: string, params: Record<string, unknown> = {}, sessionId?: string, timeoutMs?: number): Promise<any> {
         const id = ++this.seq;
+        const ms = timeoutMs ?? SLOW_METHODS[method] ?? CDP_TIMEOUT_MS;
         return new Promise((resolve, reject) => {
-            this.pending.set(id, { resolve, reject });
+            const timer =
+                ms > 0
+                    ? setTimeout(() => {
+                          if (!this.pending.delete(id)) return;
+                          reject(
+                              new Error(
+                                  `${BLOCKED_PREFIX}: ${method} got no reply in ${Math.round(ms / 100) / 10} s (an ` +
+                                      'endless script, a hung navigation or an unanswered dialog). dev_inspect include ' +
+                                      'console shows the page log; dev_open loads the page again.'
+                              )
+                          );
+                      }, ms)
+                    : null;
+            this.pending.set(id, {
+                resolve: (v) => {
+                    if (timer) clearTimeout(timer);
+                    resolve(v);
+                },
+                reject: (e) => {
+                    if (timer) clearTimeout(timer);
+                    reject(e);
+                },
+            });
             this.ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
         });
     }
@@ -176,6 +223,7 @@ class Cdp {
         return () => this.listeners.delete(l);
     }
 
+    /** Closes the WebSocket (pending calls reject). */
     close(): void {
         try {
             this.ws.close();
@@ -270,8 +318,16 @@ export async function openBrowser(o: BrowserOptions & { profileDir: string }): P
 
 /** Options of DevPage.open (a route of the dev server). */
 export interface OpenOptions {
-    /** Portal-relative route ('' = home), as in the site URL (`orders/42`), or a site path starting with '/'. */
+    /**
+     * Portal-relative route ('' = home), as in the site URL (`orders/42`), or a site path starting with '/'. A
+     * `?name=value` suffix is split off into params.
+     */
     route?: string;
+    /**
+     * URL params of the page (table, sysId, view, query, any page param): dash-cased into the site URL's one
+     * `/params/` segment (`sysId` / `sys_id` → `sys-id`), values encoded.
+     */
+    params?: Record<string, unknown>;
     width?: number;
     height?: number;
     /** Force the mode on the portal's host element (never the stored preference). */
@@ -403,6 +459,12 @@ export class DevPage {
     private network: { at: number; method: string; url: string; status?: number; ms?: number; failed?: string }[] = [];
     private consoleLog: { at: number; level: string; text: string }[] = [];
     private requests = new Map<string, { at: number; method: string; url: string }>();
+    /** When the main frame started a cross-document navigation that hasn't loaded yet (0 = none). */
+    private navigatingSince = 0;
+    /** Counts main-frame navigations, so an answer that straddles one is recognized as the old page's. */
+    private navSeq = 0;
+    /** navSeq when waitIdle last found the page idle (a screenshot after a later navigation waits for idle first). */
+    private idleSeq = 0;
     readOnly = true;
 
     constructor(
@@ -410,9 +472,60 @@ export class DevPage {
         private session: DevSessionInfo
     ) {}
 
-    /** One protocol call on this page. */
-    private call(method: string, params: Record<string, unknown> = {}): Promise<any> {
-        return this.browser.cdp.send(method, params, this.sessionId);
+    /**
+     * One protocol call on this page.
+     * @param method the protocol method
+     * @param params its parameters
+     * @param timeoutMs the reply deadline (default: Cdp.send's)
+     */
+    private call(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<any> {
+        return this.browser.cdp.send(method, params, this.sessionId, timeoutMs);
+    }
+
+    /** A cross-document navigation of the main frame is under way (stale after 30 s: it hung or was cancelled). */
+    get navigating(): boolean {
+        return this.navigatingSince > 0 && Date.now() - this.navigatingSince < 30_000;
+    }
+
+    /**
+     * Answers a JavaScript dialog the page opened, so it never holds the page: while a dialog is open the page
+     * answers no protocol call at all. beforeunload (a guard's "Leave site?") and alert are accepted, so the
+     * navigation goes on; confirm and prompt are dismissed (Cancel), so an agent never agrees to something by
+     * accident (a delete confirmation). Each one is written to the page log that dev_inspect shows.
+     * @param p the Page.javascriptDialogOpening params
+     */
+    private answerDialog(p: any): void {
+        const accept = p.type === 'beforeunload' || p.type === 'alert';
+        keep(this.consoleLog, {
+            at: Date.now(),
+            level: 'dialog',
+            text: `${p.type} dialog${p.message ? ` "${String(p.message).slice(0, 500)}"` : ''} ${
+                accept ? 'accepted' : 'dismissed (Cancel)'
+            } by rpf${p.type === 'beforeunload' ? ': the page is left' : ''}`,
+        });
+        this.call('Page.handleJavaScriptDialog', { accept }, 5000).catch(() => {});
+    }
+
+    /**
+     * Tracks main-frame navigations from page events (waitIdle must not report the old page idle while a new one
+     * is on its way).
+     * @param method the event
+     * @param p its params
+     */
+    private trackNavigation(method: string, p: any): void {
+        const main = (p.frameId || (p.frame && p.frame.id)) === this.targetId;
+        if (method === 'Page.frameRequestedNavigation' && main) {
+            this.navigatingSince = Date.now();
+            this.navSeq++;
+        } else if (
+            method === 'Page.frameStartedNavigating' &&
+            main &&
+            !/samedocument/i.test(String(p.navigationType || ''))
+        ) {
+            if (!this.navigatingSince) this.navSeq++;
+            this.navigatingSince = Date.now();
+        } else if (method === 'Page.loadEventFired' || (method === 'Page.frameStoppedLoading' && main))
+            this.navigatingSince = 0;
     }
 
     /** Creates the page (a new window in an attached browser) and starts the logs. */
@@ -425,6 +538,8 @@ export class DevPage {
         cdp.on((m) => {
             if (m.sessionId !== this.sessionId) return;
             const p = m.params || {};
+            if (m.method === 'Page.javascriptDialogOpening') return this.answerDialog(p);
+            if (m.method.startsWith('Page.')) return this.trackNavigation(m.method, p);
             if (m.method === 'Network.requestWillBeSent')
                 this.requests.set(p.requestId, { at: Date.now(), method: p.request.method, url: p.request.url });
             else if (m.method === 'Network.responseReceived') {
@@ -473,9 +588,24 @@ export class DevPage {
         });
     }
 
-    /** Evaluates an expression in the page (promises awaited) and returns its JSON value. */
-    async evaluate(expression: string): Promise<any> {
-        const r = await this.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    /**
+     * Evaluates an expression in the page (promises awaited) and returns its JSON value.
+     * @param expression the expression
+     * @param timeoutMs the reply deadline (default 30 s)
+     */
+    async evaluate(expression: string, timeoutMs?: number): Promise<any> {
+        let r: any;
+        try {
+            r = await this.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
+        } catch (e: any) {
+            // The document the expression ran in went away under it (a navigation): say so plainly.
+            if (/Execution context was destroyed|Inspected target navigated|Cannot find context/i.test(e?.message))
+                throw new Error(
+                    'The page navigated while the expression ran (its document is gone); the new page is loading: ' +
+                        'dev_wait_idle, then look again'
+                );
+            throw e;
+        }
         if (r.exceptionDetails)
             throw new Error(
                 (r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text
@@ -483,19 +613,24 @@ export class DevPage {
         return r.result.value;
     }
 
-    /** Opens a route through the enter link (sets the run cookie and the read-only cookie), then waits for idle. */
+    /**
+     * Opens a route through the enter link (sets the run cookie and the read-only cookie), then waits for idle.
+     * @param o the route, its params, the viewport and mode
+     * @returns the page report
+     */
     async open(o: OpenOptions = {}): Promise<PageReport> {
         if (o.width || o.height) await this.resize(o.width || 1440, o.height || 900);
         this.readOnly = !o.write;
-        const route = o.route || '';
-        const base = `/x/312987/portal/site/${encodeURIComponent(this.session.slug)}`;
-        const to = route.startsWith('/') ? route : route ? `${base}/params/page-id/${encodeURIComponent(route)}` : base;
+        const to = devRouteUrl(this.session.slug, o.route || '', o.params);
         const url = `${this.session.enterUrl}&to=${encodeURIComponent(to)}${o.write ? '' : '&mode=readonly'}`;
         const loaded = this.browser.cdp.waitFor(
             (m) => m.sessionId === this.sessionId && m.method === 'Page.loadEventFired',
-            30000
+            45000
         );
-        await this.call('Page.navigate', { url });
+        // A failed navigation never fires the load event: don't leave that wait rejecting unobserved.
+        loaded.catch(() => {});
+        const nav = await this.call('Page.navigate', { url });
+        if (nav && nav.errorText) throw new Error(`Could not open ${to}: ${nav.errorText}`);
         await loaded;
         await this.waitIdle(o.timeoutMs || 20000);
         if (o.theme) await this.setTheme(o.theme);
@@ -511,17 +646,43 @@ export class DevPage {
 
     /**
      * Waits until nothing is in flight for `quietMs` (the dev host's own request counter; AMB's long poll excluded).
+     * Never idle while a navigation of the main frame is under way, and an answer that straddles one (the old
+     * page's) doesn't count. Each probe gets only the time that is left, so a blocked page can't hold this past
+     * its timeout; when the page never answered at all, that is an error rather than `false`.
+     * @param timeoutMs the most time to wait
+     * @param quietMs how long nothing may have been in flight
      * @returns true when idle was reached
      */
     async waitIdle(timeoutMs = 20000, quietMs = 600): Promise<boolean> {
-        const t0 = Date.now();
-        while (Date.now() - t0 < timeoutMs) {
-            const idle = await this.evaluate(
-                `(() => { const a = window.__RPF_AGENT__; return !!(a && a.idle(${quietMs}).idle); })()`
-            ).catch(() => false);
-            if (idle) return true;
+        const end = Date.now() + timeoutMs;
+        let answered = false;
+        let blocked: Error | null = null;
+        while (Date.now() < end) {
+            if (!this.navigating) {
+                const seq = this.navSeq;
+                const left = Math.max(250, end - Date.now());
+                const idle = await this.evaluate(
+                    `(() => { const a = window.__RPF_AGENT__; return !!(a && a.idle(${quietMs}).idle); })()`,
+                    Math.min(left, 15000)
+                ).then(
+                    (v) => {
+                        answered = true;
+                        return v;
+                    },
+                    (e: any) => {
+                        if (String(e?.message).startsWith(BLOCKED_PREFIX)) blocked = e;
+                        else answered = true;
+                        return false;
+                    }
+                );
+                if (idle && seq === this.navSeq && !this.navigating) {
+                    this.idleSeq = seq;
+                    return true;
+                }
+            }
             await new Promise((r) => setTimeout(r, 150));
         }
+        if (!answered && blocked) throw blocked;
         return false;
     }
 
@@ -677,14 +838,61 @@ export class DevPage {
         if (!ok) throw new Error(`No <select> option ${value} at ${selector}`);
     }
 
-    /** A PNG screenshot (base64) of the viewport, or the full page; the rpf dock is hidden in it. */
+    /**
+     * Waits (up to `ms`) until no cross-document navigation of the main frame is under way.
+     * @param ms the most time to wait
+     */
+    private async settleNavigation(ms: number): Promise<void> {
+        const end = Date.now() + ms;
+        while (this.navigating && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+    }
+
+    /**
+     * A PNG screenshot (base64) of the viewport, or the full page; the rpf dock is hidden in it. Taken after a
+     * navigation under way has landed (a capture asked for while a new document commits never gets its frame, and
+     * one taken just before shows the old page); a capture that a navigation overtook is taken once more.
+     * @param o fullPage, withDock
+     * @returns the PNG as base64
+     */
     async screenshot(o: { fullPage?: boolean; withDock?: boolean } = {}): Promise<string> {
+        let last: Error | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            await this.settleNavigation(20000);
+            // A page that navigated since it was last idle is loaded but may not be rendered yet (a blank shot).
+            if (this.navSeq !== this.idleSeq) await this.waitIdle(15000).catch(() => false);
+            const seq = this.navSeq;
+            try {
+                // A capture takes well under a second; one a navigation swallowed is taken again sooner this way.
+                const data = await this.captureOnce(o, o.fullPage ? 30000 : 8000);
+                // No navigation started while it was taken: it shows the page as it stands.
+                if (seq === this.navSeq && !this.navigating) return data;
+            } catch (e: any) {
+                if (seq === this.navSeq && !/navigated/i.test(String(e?.message))) throw e;
+                last = e;
+            }
+        }
+        // The page kept navigating: one last capture of whatever is there.
+        if (last) await this.settleNavigation(20000);
+        return this.captureOnce(o);
+    }
+
+    /**
+     * One capture, with the dock hidden around it unless withDock.
+     * @param o fullPage, withDock
+     * @param timeoutMs the capture's reply deadline (default 60 s)
+     * @returns the PNG as base64
+     */
+    private async captureOnce(o: { fullPage?: boolean; withDock?: boolean }, timeoutMs?: number): Promise<string> {
         if (!o.withDock)
             await this.evaluate(
                 `(() => { const r = document.querySelector('rp-dev-portal'); const d = r && r.shadowRoot && r.shadowRoot.querySelector('[data-rpf-overlay]'); if (d) d.style.visibility = 'hidden'; })()`
             );
         try {
-            const r = await this.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!o.fullPage });
+            const r = await this.call(
+                'Page.captureScreenshot',
+                { format: 'png', captureBeyondViewport: !!o.fullPage },
+                timeoutMs
+            );
             return r.data;
         } finally {
             if (!o.withDock)

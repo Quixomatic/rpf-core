@@ -47,6 +47,12 @@ export interface CaptureInput {
     instance?: boolean;
     license?: RefLicense;
     notes?: string;
+    /**
+     * Capture the whole page, also when it scrolls inside a container (app shells like ESC keep the document at the
+     * viewport's height and scroll an inner element): the viewport grows to the content's height for the shot, up to
+     * MAX_SHOT_HEIGHT. Default false: the viewport, plus whatever the document itself scrolls.
+     */
+    fullPage?: boolean;
 }
 
 /** How the capture runs (tests and Forge set these). */
@@ -76,11 +82,40 @@ export const MAX_DOM_BYTES = 2 * 1024 * 1024;
 export const captureProfileDir = (dir: string) => join(dir, FORGE_DIR, 'dev', 'capture-browser');
 
 /**
+ * Whether a capture URL or path looks like a Windows path Git Bash (MSYS) made from a Unix-style argument:
+ * `rpf refs capture /esc --of-instance` reaches rpf as `C:/Program Files/Git/esc`, which then captured the
+ * instance's "Page not found" page (B9 Run A).
+ * @param url the URL or path as given
+ */
+export function looksLikeConvertedPath(url: string): boolean {
+    const u = String(url || '').trim();
+    let decoded = u;
+    try {
+        decoded = decodeURI(u);
+    } catch {
+        // Not URI-encoded: test it as it is.
+    }
+    return /^\/?[a-z]:[\\/]/i.test(decoded) || /Program Files[\\/]Git[\\/]/i.test(decoded);
+}
+
+/**
+ * The refusal for a converted path, with the fix.
+ * @param url the URL or path as given
+ */
+function convertedPathError(url: string): RefError {
+    return new RefError(
+        'bad_url',
+        `"${url}" looks like a Windows path, not a page: Git Bash (MSYS) turns an argument like /esc into C:/Program Files/Git/esc. Run the command with MSYS_NO_PATHCONV=1 (MSYS_NO_PATHCONV=1 rpf refs capture /esc --of-instance), or pass the full https:// URL.`
+    );
+}
+
+/**
  * Checks and normalizes the capture input.
  * @returns the URL, widths and modes to use
- * @throws RefError for a non-http(s) URL or out-of-range widths
+ * @throws RefError for a non-http(s) URL, a path Git Bash converted, or out-of-range widths
  */
 export function captureTargets(input: CaptureInput): { url: URL; widths: number[]; modes: CaptureMode[] } {
+    if (looksLikeConvertedPath(input.url)) throw convertedPathError(input.url);
     let url: URL;
     try {
         url = new URL(String(input.url || '').trim());
@@ -198,6 +233,48 @@ export const STYLES_SCRIPT = `((landmarks, props) => {
   return { url: location.href, title: document.title, viewport: { width: innerWidth, height: innerHeight }, landmarks: out, rootVariables: vars };
 })`;
 
+/** What the page says about itself, to tell a "Page not found" capture from a real one. */
+const NOT_FOUND_SCRIPT = `(() => {
+  const h = document.querySelector('h1');
+  return { title: document.title || '', h1: h ? (h.innerText || '').trim().slice(0, 120) : '', text: (document.body ? document.body.innerText : '').trim().slice(0, 400) };
+})()`;
+
+/** Titles and headings of error pages (the instance's own "Page not found" included). */
+const NOT_FOUND_RE = /\b(page not found|not found|404|page does ?n[o']?t exist)\b/i;
+
+/**
+ * Why a capture is an error page, or '' when it isn't: the main document answered 4xx/5xx, or its title or main heading
+ * says "Page not found" / 404 (ServiceNow answers an unknown path with 200 and such a page).
+ * @param status the main document's HTTP status (0 when unknown)
+ * @param page the title, the first h1 and the start of the body text
+ */
+export function notFoundReason(status: number, page: { title?: string; h1?: string; text?: string }): string {
+    if (status >= 400) return `the page answered HTTP ${status}`;
+    const title = String(page.title || '').trim();
+    const h1 = String(page.h1 || '').trim();
+    if (NOT_FOUND_RE.test(title)) return `its title is "${title}"`;
+    if (NOT_FOUND_RE.test(h1)) return `its heading is "${h1}"`;
+    // A body that is nothing but the error (short, and it starts with it).
+    const text = String(page.text || '').trim();
+    if (text.length < 200 && /^(page not found|404\b)/i.test(text)) return `it reads "${text.slice(0, 60)}"`;
+    return '';
+}
+
+/**
+ * How much the tallest inner scroll container hides (scrollHeight minus clientHeight, across open shadow roots), for
+ * full-page captures of app shells whose document never scrolls.
+ */
+const INNER_SCROLL_SCRIPT = `(() => {
+  let best = 0;
+  const walk = (root) => { for (const el of root.querySelectorAll('*')) {
+    const cs = getComputedStyle(el);
+    if (/(auto|scroll|overlay)/.test(cs.overflowY) && el.clientHeight > 200) best = Math.max(best, el.scrollHeight - el.clientHeight);
+    if (el.shadowRoot) walk(el.shadowRoot);
+  } };
+  walk(document);
+  return best;
+})()`;
+
 /**
  * Captures a URL into a reference: `<width>-<mode>.png` per width and mode, `dom.html` and `styles.json` (from the
  * first width and mode), and ref.json. Capturing again into the same id replaces its files.
@@ -244,8 +321,12 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
         await cdp.send('Network.enable', {}, sid);
         const inflight = new Set<string>();
         let lastNet = Date.now();
+        // The main document's status of the current navigation (an error page fails the capture).
+        let docStatus = 0;
         cdp.on((m) => {
             if (m.sessionId !== sid) return;
+            if (m.method === 'Network.responseReceived' && m.params.type === 'Document' && !docStatus)
+                docStatus = Number(m.params.response?.status || 0);
             if (m.method === 'Network.requestWillBeSent') inflight.add(m.params.requestId);
             else if (m.method === 'Network.loadingFinished' || m.method === 'Network.loadingFailed')
                 inflight.delete(m.params.requestId);
@@ -282,13 +363,45 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
                 const loaded = cdp
                     .waitFor((m) => m.method === 'Page.loadEventFired' && m.sessionId === sid, timeoutMs)
                     .catch(() => null);
+                docStatus = 0;
                 const nav = await cdp.send('Page.navigate', { url: url.href }, sid);
                 if (nav.errorText) throw new RefError('load_failed', `${url.href} did not load (${nav.errorText})`);
                 await loaded;
                 await new Promise((r) => setTimeout(r, settleMs));
                 await quiet();
+                // An error page is not a reference: fail instead of saving it as a successful capture.
+                const said = await cdp.send(
+                    'Runtime.evaluate',
+                    { expression: NOT_FOUND_SCRIPT, returnByValue: true },
+                    sid
+                );
+                const why = notFoundReason(docStatus, said.result?.value || {});
+                if (why)
+                    throw new RefError(
+                        'not_found',
+                        `${url.href} is an error page, so nothing was captured (${why}). Check the URL${looksLikeConvertedPath(decodeURIComponent(url.pathname)) ? '; Git Bash converted the path: run with MSYS_NO_PATHCONV=1' : ''}.`
+                    );
+                const viewH = mobile ? 844 : 900;
+                if (input.fullPage) {
+                    // Grow the viewport by what the tallest inner scroller hides, so 100vh shells lay out in full.
+                    const extra = await cdp.send(
+                        'Runtime.evaluate',
+                        { expression: INNER_SCROLL_SCRIPT, returnByValue: true },
+                        sid
+                    );
+                    const hidden = Math.max(0, Number(extra.result?.value || 0));
+                    if (hidden > 0) {
+                        await cdp.send(
+                            'Emulation.setDeviceMetricsOverride',
+                            { width, height: Math.min(viewH + hidden, MAX_SHOT_HEIGHT), deviceScaleFactor: 1, mobile },
+                            sid
+                        );
+                        await new Promise((r) => setTimeout(r, settleMs));
+                        await quiet();
+                    }
+                }
                 const metrics = await cdp.send('Page.getLayoutMetrics', {}, sid);
-                const content = metrics.cssContentSize || metrics.contentSize || { height: 900 };
+                const content = metrics.cssContentSize || metrics.contentSize || { height: viewH };
                 const height = Math.max(200, Math.min(Math.ceil(content.height), MAX_SHOT_HEIGHT));
                 const shot = await cdp.send(
                     'Page.captureScreenshot',
@@ -337,6 +450,7 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
             capturedAt: now,
             widths,
             modes,
+            ...(input.fullPage ? { fullPage: true } : {}),
             ...((input.notes ?? existing?.notes) ? { notes: input.notes ?? existing?.notes } : {}),
             // A new capture makes old captions wrong.
             description: undefined,
@@ -388,6 +502,7 @@ export async function captureReference(
     o: { client?: ForgeClient | null } & CaptureRun = {}
 ): Promise<RefEntry> {
     if (!input.instance) return captureUrl(dir, input, o);
+    if (looksLikeConvertedPath(input.url)) throw convertedPathError(input.url);
     if (!o.client) throw new RefError('no_instance', 'instance: true needs an rpf profile for this workspace');
     const base = new URL(o.client.instance);
     const target = /^https?:\/\//i.test(input.url)
