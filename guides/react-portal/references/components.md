@@ -229,6 +229,10 @@ Two layers, always:
    ServiceNow-aware pieces built on the kit. Your own domain pieces belong here too, as your own primitives
    (`components:acme/<key>`), not buried in a widget.
 
+**Find before you build:** `find_pattern` (CLI `rpforge patterns <intent>`) → `show_example`
+(`rpforge patterns show <id>`) → `search_catalog` (`rpforge catalog <words>`) → `lookup_api` (`rpforge api <id>`). A
+new component needs a reason the pattern can't cover.
+
 The catalog changes with each React Portal release, so look it up on the instance:
 `rpforge components --kind primitive`, `rpforge components get app/record-form`, `rpforge api components:select`,
 `rpforge docs read primitives/overview`, `rpforge docs read runtime-api/host-kit`.

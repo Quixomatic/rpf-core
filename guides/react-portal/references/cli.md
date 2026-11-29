@@ -125,6 +125,17 @@ Keys, as `status` lists them: `page:<route>`, `variant:<route>#<key>`, `panel:<k
 | `rpforge api useTableQuery` | Exact API reference for a hook or function |
 | `rpforge api components:dialog` | A host-kit module and its exports |
 | `rpforge api components:app/record-form` | A record component's props |
+| `rpforge patterns <intent>` | Patterns for what you build: primitives, data, examples, first pitfalls (no intent: every pattern) |
+| `rpforge patterns show list-page` | A pattern's example page live (or a page: `portal:route`): layout, regions, placements with full options |
+| `rpforge catalog <words>` | The kit and every component ranked by meaning, with synonyms (`--kind`, `--area`, `--refresh`) |
+| `rpforge usage app/list-view` | Where a component is placed, with each placement's options |
+| `rpforge data tables <words>` | Tables you can read whose name or label matches (`--scope`, `--extends`) |
+| `rpforge data table <name>` | Fields, types, references, choices with labels, the extends chain |
+| `rpforge data query <table> [query]` | Count and rows (≤ 20) as you; every term checked (`--fields`, `--order-by`, `--display-value`) |
+| `rpforge data sample <table> [query]` | A few records (≤ 5, display values) |
+| `rpforge data relations <table>` | Inbound references, many-to-many tables, related lists |
+| `rpforge data stats <table> [query] --group-by state` | Counts, per value with `--group-by` |
+| `rpforge data graphql '<query>'` | A GraphQL query as you (`@file` or `-` for stdin; mutations refused) |
 | `rpforge themes` | Themes and presets, which portals use them |
 | `rpforge themes get ocean-breeze` | A theme's `tokens.json` and `theme.css` |
 | `rpforge themes generate --color "#2563eb"` | Contrast-checked light and dark tokens from a brand color, made locally |

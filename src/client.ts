@@ -191,6 +191,109 @@ export class ForgeClient {
         return out;
     }
 
+    /** The instance URL this client talks to (cache keys, messages). */
+    get instance(): string {
+        return this.config.instance;
+    }
+
+    /**
+     * One request to a platform REST API (not the Forge API) as the signed-in user: the platform's ACLs apply. Used by
+     * the client-side discovery tools (stats, GraphQL, Table API reads), which the Forge API has no route for.
+     * @param method GET or POST
+     * @param path the platform path, e.g. /api/now/stats/incident
+     * @param query query parameters (empty values left out)
+     * @param body a JSON body (POST)
+     * @returns the parsed body and the response headers
+     * @throws ForgeError for HTTP errors (the platform's own message when it sent one)
+     */
+    async platform(
+        method: 'GET' | 'POST',
+        path: string,
+        query?: Record<string, unknown>,
+        body?: unknown
+    ): Promise<{ body: any; headers: Headers }> {
+        const url = new URL(this.config.instance + path);
+        for (const [k, v] of Object.entries(query || {}))
+            if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+        const res = await this.send(url, {
+            method,
+            json: body !== undefined,
+            body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        const text = await res.text();
+        let parsed: any = null;
+        try {
+            parsed = text ? JSON.parse(text) : null;
+        } catch {
+            // An HTML error page (wrong URL, login redirect).
+        }
+        if (unauthenticated(res)) throw this.authError(res, platformDetail(parsed));
+        if (!res.ok) {
+            const detail = platformDetail(parsed);
+            throw new ForgeError(
+                res.status,
+                `http_${res.status}`,
+                `${method} ${path} failed (HTTP ${res.status}${detail ? ': ' + detail : res.status === 403 ? ': the user may not read it' : ''})`
+            );
+        }
+        if (parsed === null) throw new ForgeError(502, 'bad_response', `Unexpected non-JSON response from ${path}`);
+        return { body: parsed, headers: res.headers };
+    }
+
+    /**
+     * Counts from the platform Aggregate API (GET /api/now/stats/<table>) as the user: a total, or counts per value
+     * of one field.
+     * @param table the table
+     * @param o the encoded query, the group-by field and whether to send display values
+     * @returns the API's `result` (an object for a plain count, an array of groups with groupBy)
+     */
+    async stats(table: string, o: { query?: string; groupBy?: string; displayValue?: boolean } = {}): Promise<any> {
+        const r = await this.platform('GET', '/api/now/stats/' + encodeURIComponent(table), {
+            sysparm_query: o.query,
+            sysparm_count: 'true',
+            sysparm_group_by: o.groupBy,
+            sysparm_display_value: o.groupBy ? (o.displayValue === false ? 'false' : 'all') : undefined,
+        });
+        return r.body && 'result' in r.body ? r.body.result : r.body;
+    }
+
+    /**
+     * The platform GraphQL API (POST /api/now/graphql) as the user. The caller refuses mutations first (the discovery
+     * tools never send one).
+     * @param query the GraphQL document
+     * @param variables its variables
+     * @returns the response body ({ data, errors })
+     */
+    async graphql(query: string, variables?: Record<string, unknown>): Promise<any> {
+        const r = await this.platform('POST', '/api/now/graphql', undefined, { query, variables: variables || {} });
+        return r.body;
+    }
+
+    /**
+     * One page of Table API rows (GET /api/now/table/<table>), as `useTableQuery` reads them, plus the total count.
+     * @param table the table
+     * @param o encoded query, fields, limit, offset and display value mode
+     * @returns the rows and X-Total-Count (null when the platform didn't send it)
+     */
+    async tableQuery(
+        table: string,
+        o: { query?: string; fields?: string[]; limit?: number; offset?: number; displayValue?: string } = {}
+    ): Promise<{ rows: Record<string, unknown>[]; total: number | null }> {
+        const r = await this.platform('GET', '/api/now/table/' + encodeURIComponent(table), {
+            sysparm_query: o.query,
+            sysparm_fields: o.fields && o.fields.length ? o.fields.join(',') : undefined,
+            sysparm_limit: String(o.limit || 10),
+            sysparm_offset: o.offset ? String(o.offset) : undefined,
+            sysparm_display_value: o.displayValue || 'false',
+            sysparm_exclude_reference_link: 'true',
+        });
+        const total = parseInt(r.headers.get('x-total-count') || '', 10);
+        return {
+            rows: Array.isArray(r.body && r.body.result) ? r.body.result : [],
+            total: Number.isFinite(total) ? total : null,
+        };
+    }
+
     get<T = any>(path: string, query?: Record<string, unknown>): Promise<T> {
         return this.request<T>('GET', path, query);
     }

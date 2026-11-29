@@ -128,6 +128,22 @@ self-sufficient.
 The instance is the source of truth for what exists: its catalog and docs change with each React Portal upgrade, so
 look them up instead of guessing.
 
+Before you build a page or a component, find how the portals already build it, and reuse that:
+
+```sh
+rpforge patterns my hr cases            # find_pattern: patterns for what you build (primitives, data, pitfalls)
+rpforge patterns show list-page         # show_example: its example page live (layout, placements, options)
+rpforge catalog modal                   # search_catalog: the kit and every component, by meaning ("modal" → dialog)
+rpforge usage app/list-view             # where_used: real placements and their options
+rpforge data tables hr case             # data_find_tables: tables you can read
+rpforge data table sn_hr_core_case      # describe_table: fields, types, choice labels
+rpforge data query incident "active=true^caller_id=…"   # data_query: count, rows, every term checked
+```
+
+`data query` flags terms on fields that don't exist (the platform drops them silently, so a filter that "works" may
+return everything): check every `fixedQuery`, `query` option and `server.js` query with it. Also `data sample`,
+`data relations`, `data stats` (counts) and `data graphql` (queries only). The MCP has the same tools.
+
 ```sh
 rpforge components --kind primitive
 rpforge components record form

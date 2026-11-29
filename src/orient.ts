@@ -10,6 +10,15 @@ import { isComponentManifest, readManifest } from './workspace/manifest.ts';
 import { localComponentIds } from './workspace/tracked.ts';
 import { readDevSession } from './dev/agent.ts';
 import { FORGE_DIR } from './workspace/layout.ts';
+import { catalogSummaryText, loadCatalog, type Catalog } from './discover/catalog.ts';
+import {
+    loadInstancePatterns,
+    patternIndexText,
+    recipesText,
+    workspacePatterns,
+    type Pattern,
+} from './discover/patterns.ts';
+import { rememberStatus } from './discover/instance.ts';
 
 /**
  * Orientation (.plans/forge-portal-builder.md §2): what an agent needs before it touches a React Portal workspace,
@@ -17,7 +26,9 @@ import { FORGE_DIR } from './workspace/layout.ts';
  * system prompt layer 2 (so Claude Code with the CLI or MCP gets exactly what Forge's agent gets).
  *
  * Blocks: the hard rules, the workspace, the instance, the component anatomy card, the examples index, a catalog
- * summary, the pattern index and data recipes (stubs until the instance ships them), and a reading list. The rules
+ * summary (GET /catalog on instances with the `catalog` feature, else counts from GET /components and rpf's bundled
+ * list), the pattern index and data recipes (the instance's patterns collection plus the workspace's patterns/, or a
+ * pointer to real pages on older instances), and a reading list. The rules
  * and the anatomy card are extracted from the bundled skill files (forge-core/guides), so they can't drift from what
  * `rpf skills` installs. Nothing volatile (times, ports) goes into the text Forge uses, so its prompt prefix stays
  * byte-identical and cacheable.
@@ -122,8 +133,8 @@ export function rulesText(skill: string): string {
         .join('\n')
         .trim();
     const lead = [
-        '- **Reuse before you invent.** Look for an existing component, example or pattern first (catalog below,',
-        '  `list_components`, `search_docs`, `examples`); a new component needs a reason.',
+        '- **Reuse before you invent.** Before a page or a component: `find_pattern`, then `show_example`, then',
+        "  `search_catalog` (catalog below, `examples`); a new component needs a reason the pattern can't cover.",
         '- **Look it up before importing.** Every `components:` / `utilities:` / `@portal/runtime` import: `lookup_api`.',
         '- **New components start from `scaffold_component`** (CLI: `rpf new component`), never from a blank file.',
     ].join('\n');
@@ -380,7 +391,7 @@ function catalogBlock(summary: CatalogSummary | null, kit: string[], appNs: stri
             `- Host kit (${kit.length} modules, import as written): ${kit.map((s) => s.replace(/^components:/, '')).join(', ')} (all \`components:<name>\` unless prefixed)`
         );
     lines.push(
-        '- More: `list_components <words>`, `describe_component <id>`, `lookup_api <module>` (CLI: `rpf components`, `rpf api`).'
+        '- More: `search_catalog <words>`, `describe_component <id>`, `lookup_api <module>` (CLI: `rpf catalog`, `rpf api`).'
     );
     const full = summary
         ? summary.items.map((i) => `- ${i.uniqueId} (${i.kind})${i.summary ? `: ${i.summary}` : ''}`).join('\n')
@@ -388,19 +399,38 @@ function catalogBlock(summary: CatalogSummary | null, kit: string[], appNs: stri
     return { id: 'catalog', title: 'Catalog summary', text: lines.join('\n'), full };
 }
 
-/** The pattern index: the instance's patterns collection when it has one (a later React Portal), else a stub. */
-function patternsBlock(features: string[]): OrientBlock {
+/** Characters a block may use (its token budget, with a margin for the rough count). */
+const budgetChars = (id: OrientTopic) => ORIENT_BUDGETS[id] * 4 - 100;
+
+/** The catalog block from GET /catalog (instances with the `catalog` feature). */
+function liveCatalogBlock(cat: Catalog, appNs: string): OrientBlock {
+    const { text, full } = catalogSummaryText(cat, appNs, budgetChars('catalog'));
+    return { id: 'catalog', title: 'Catalog summary', text, full };
+}
+
+/**
+ * The pattern index: the instance's patterns collection and the workspace's patterns/, else a pointer to real pages.
+ * @param features the instance's features
+ * @param patterns the loaded patterns (null when the instance has none or they couldn't be read)
+ */
+function patternsBlock(features: string[], patterns: Pattern[] | null): OrientBlock {
+    if (patterns && patterns.length) {
+        const { text, full } = patternIndexText(patterns, budgetChars('patterns'));
+        return { id: 'patterns', title: 'Patterns', text, full };
+    }
     const text = features.includes('patterns')
-        ? "This instance has a patterns collection: `search_docs` with collection `patterns` (a dedicated tool arrives with rpf's discovery tools)."
-        : "Not on this instance yet (React Portal ships its patterns collection in a later release). Until then: the examples above for file formats, and real pages for structure: `get_portal sp` / `get_page sp:<route>` show how React Portal's own portals place these components.";
+        ? 'This instance has a patterns collection, but it could not be read now: `find_pattern <what you build>` searches it (CLI: `rpf patterns <intent>`).'
+        : "Not on this instance yet (React Portal ships its patterns collection in 1.74). Until then: the examples above for file formats, and real pages for structure: `get_portal sp`, then `show_example { portal, page }` shows how React Portal's own portals place these components.";
     return { id: 'patterns', title: 'Patterns', text };
 }
 
-/** The data recipes index (stub until the instance ships it). */
-function recipesBlock(features: string[]): OrientBlock {
-    const text = features.includes('patterns')
-        ? 'Data recipes are pages of the patterns collection (`search_docs` collection `patterns`, "data").'
-        : 'Not on this instance yet. For a table: `describe_table <name>` (fields, types, choices); read records in server.js with GlideRecordSecure as the visitor; list pages filter with encoded queries (`fixedQuery`).';
+/** The data recipes index: the patterns of area `data`, else the data tools. */
+function recipesBlock(features: string[], patterns: Pattern[] | null): OrientBlock {
+    if (patterns && patterns.some((p) => p.area === 'data'))
+        return { id: 'recipes', title: 'Data recipes', text: recipesText(patterns, budgetChars('recipes')) };
+    const text = features.includes('data-discovery')
+        ? 'Before you use a table or a query: `data_find_tables <words>`, `describe_table <name>` (fields, types, choice labels), `data_query` (count and rows; it flags fields that do not exist, which the platform drops silently), `data_relations` (CLI: `rpf data tables|table|query|relations`). Read records in server.js with GlideRecordSecure as the visitor.'
+        : 'Not on this instance yet. For a table: `describe_table <name>` (fields, types, choices); `data_query` runs through the Table API here, without term validation; read records in server.js with GlideRecordSecure as the visitor; list pages filter with encoded queries (`fixedQuery`).';
     return { id: 'recipes', title: 'Data recipes', text };
 }
 
@@ -498,8 +528,39 @@ export async function orient(o: OrientOptions): Promise<Orientation> {
     const key = orientationKey(o.rpfVersion, status);
     const features: string[] = status && Array.isArray(status.features) ? status.features : [];
     let catalog: CatalogSummary | null = null;
+    let live: Catalog | null = null;
+    let patterns: Pattern[] | null = null;
+    let patternsHash = '';
     const useCache = o.cache !== false && !!dir && existsSync(join(dir, 'forge.workspace.json'));
-    if (status && status.enabled !== false && o.client) {
+    const usable = !!(status && status.enabled !== false && o.client);
+    if (usable && o.client) rememberStatus(o.client, status);
+    // The instance's catalog and patterns (React Portal 1.74+), cached by the discovery tools (.forge/catalog.json,
+    // .forge/patterns.json): a second orientation reads files, not the instance.
+    if (usable && o.client && features.includes('catalog')) {
+        try {
+            live = await loadCatalog(o.client, { dir, refresh: o.cache === false, kitManifest: o.kitManifest });
+        } catch {
+            live = null;
+        }
+    }
+    if (usable && o.client && features.includes('patterns')) {
+        try {
+            const r = await loadInstancePatterns(o.client, { dir, refresh: o.cache === false });
+            patterns = r.patterns;
+            patternsHash = r.hash;
+        } catch {
+            patterns = null;
+        }
+    }
+    const local = workspacePatterns(dir);
+    if (local.length) {
+        const ids = new Set(local.map((p) => p.id));
+        patterns = [...local, ...(patterns || []).filter((p) => !ids.has(p.id))].sort((a, b) =>
+            a.id.localeCompare(b.id)
+        );
+        patternsHash += '+' + createHash('sha256').update(JSON.stringify(local)).digest('hex').slice(0, 8);
+    }
+    if (usable && o.client && !live) {
         catalog = useCache ? readCache(dir, key) : null;
         if (!catalog) {
             try {
@@ -532,15 +593,15 @@ export async function orient(o: OrientOptions): Promise<Orientation> {
             full: componentsMd || undefined,
         },
         examplesBlock((status && status.reactPortal) || ''),
-        catalogBlock(catalog, kitModules(o.kitManifest), appNs),
-        patternsBlock(features),
-        recipesBlock(features),
+        live ? liveCatalogBlock(live, appNs) : catalogBlock(catalog, kitModules(o.kitManifest), appNs),
+        patternsBlock(features, patterns),
+        recipesBlock(features, patterns),
         readingBlock(),
     ];
     return {
         rpf: o.rpfVersion,
         reactPortal: (status && status.reactPortal) || null,
-        key: catalog ? `${key}.${catalog.hash}` : key,
+        key: [key, live ? live.hash : catalog ? catalog.hash : '', patternsHash].filter(Boolean).join('.'),
         blocks,
     };
 }
