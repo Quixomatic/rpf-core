@@ -14,8 +14,9 @@
     },
     "scripts": {
         "typecheck": "bunx tsc --noEmit",
-        "test": "bun run test/profiles.ts && bun run test/order.ts && bun run test/component-workspace.ts && bun run test/dev-locate.ts && bun run test/discovery.ts && bun run test/plans.ts",
+        "test": "bun run test/profiles.ts && bun run test/order.ts && bun run test/component-workspace.ts && bun run test/dev-locate.ts && bun run test/discovery.ts && bun run test/plans.ts && bun run test/refs.ts",
         "test:discovery": "bun run test/discovery.ts && bun run test/plans.ts",
+        "test:refs": "bun run test/refs.ts",
         "test:color": "bun run test/color.ts"
     },
     "dependencies": {

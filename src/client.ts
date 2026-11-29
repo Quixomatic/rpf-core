@@ -196,6 +196,11 @@ export class ForgeClient {
         return this.config.instance;
     }
 
+    /** The resolved configuration (proxy, certificates, timeouts), for code that mints a UI session from it. */
+    get configuration(): Config {
+        return this.config;
+    }
+
     /**
      * One request to a platform REST API (not the Forge API) as the signed-in user: the platform's ACLs apply. Used by
      * the client-side discovery tools (stats, GraphQL, Table API reads), which the Forge API has no route for.
