@@ -55,8 +55,10 @@ export interface CaptureRun {
     cookies?: { name: string; value: string }[];
     /** Most time for one page load (default 30 s). */
     timeoutMs?: number;
-    /** Time after load for late rendering (default 1200 ms). */
+    /** Time after load for late rendering (default 1200 ms); then the page must also be network-quiet. */
     settleMs?: number;
+    /** Most time to wait for the network to go quiet after load (default 20 s): single-page apps load late. */
+    quietTimeoutMs?: number;
     /** Profile folder (default `.forge/dev/capture-browser` of the workspace). */
     profileDir?: string;
     /** A visible window (debugging only). */
@@ -237,6 +239,26 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
         const { sessionId: sid } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
         await cdp.send('Page.enable', {}, sid);
         await cdp.send('Runtime.enable', {}, sid);
+        // Requests in flight, so a capture waits for a single-page app (ESC, Workspace) to finish loading its data.
+        await cdp.send('Network.enable', {}, sid);
+        const inflight = new Set<string>();
+        let lastNet = Date.now();
+        cdp.on((m) => {
+            if (m.sessionId !== sid) return;
+            if (m.method === 'Network.requestWillBeSent') inflight.add(m.params.requestId);
+            else if (m.method === 'Network.loadingFinished' || m.method === 'Network.loadingFailed')
+                inflight.delete(m.params.requestId);
+            else return;
+            lastNet = Date.now();
+        });
+        /** Waits until nothing was in flight for 800 ms (long-polls and sockets aside), up to quietTimeoutMs. */
+        const quiet = async () => {
+            const end = Date.now() + (run.quietTimeoutMs ?? 20_000);
+            while (Date.now() < end) {
+                if (inflight.size <= 1 && Date.now() - lastNet > 800) return;
+                await new Promise((r) => setTimeout(r, 150));
+            }
+        };
         mkdirSync(folder, { recursive: true });
         // A capture again replaces the old screenshots (other widths would otherwise linger).
         for (const f of existing?.files || [])
@@ -263,6 +285,7 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
                 if (nav.errorText) throw new RefError('load_failed', `${url.href} did not load (${nav.errorText})`);
                 await loaded;
                 await new Promise((r) => setTimeout(r, settleMs));
+                await quiet();
                 const metrics = await cdp.send('Page.getLayoutMetrics', {}, sid);
                 const content = metrics.cssContentSize || metrics.contentSize || { height: 900 };
                 const height = Math.max(200, Math.min(Math.ceil(content.height), MAX_SHOT_HEIGHT));

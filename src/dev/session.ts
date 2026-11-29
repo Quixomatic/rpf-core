@@ -90,8 +90,15 @@ export async function mintSession(config: Config, auth: AuthProvider, slug: stri
             mode = 'header';
             return r1.ok;
         }
-        // A UI page of that session carries its g_ck (X-UserToken).
-        for (const path of [`/x/312987/portal/site/${encodeURIComponent(slug)}`, '/navpage.do']) {
+        // A UI page of that session carries its g_ck (X-UserToken). navpage.do redirects on newer releases (to a
+        // workspace or the app manager), so the Next Experience home is the last fallback; without a slug (reference
+        // captures) the site page has none.
+        const pages = [
+            ...(slug ? [`/x/312987/portal/site/${encodeURIComponent(slug)}`] : []),
+            '/navpage.do',
+            '/now/nav/ui/home',
+        ];
+        for (const path of pages) {
             const r2 = await forgeFetch(
                 config.instance + path,
                 { headers: { Cookie: jar.header(), Accept: 'text/html' }, redirect: 'manual' },
