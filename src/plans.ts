@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { checkPlanOwnership } from './ownership.ts';
 
 /**
  * Plans (.plans/forge-portal-builder.md §6): a plan is a Markdown file under `.plans/` whose first lines carry
@@ -38,8 +39,8 @@ export const PLAN_FORMAT = `A plan is \`.plans/<slug>.md\`: its first line is \`
 - \`## Pages\`: a table \`| Route | Purpose | Pattern | Primitives | Data |\`. Pattern is a find_pattern id, or \`new: <why no pattern fits, 8+ words>\`; Data is \`table · \\\`encoded query\\\`\`
 - \`## Components\`: new components only, \`| Id | Kind | Starts from | Why | Owner |\` (kind: widget, primitive, block, layout or utility; Starts from: the example or template)
 - \`## Data\`: \`| Table | Query | Roles |\`, every encoded query checked with data_query (no invalid terms)
-- \`## Phases\`: \`### Phase 1: <name>\`, then items \`- [ ] P1.1 <what> (owner: <who>)\`; phase and item ids are unique
-- \`## Parity checklist\`: \`- [ ] C1 [ref: <reference id> @1440] <what to match>\`
+- \`## Phases\`: \`### Phase 1: <name>\`, then items \`- [ ] P1.1 <what> (owner: <who>)\`; phase and item ids are unique; the owner is \`parent\` or a sub-agent's name (sub-agents own component folders; portal.mjs, themes, .plans/ and pushes stay with the parent)
+- \`## Parity checklist\`: \`- [ ] C1 [ref: <reference id> @1440] <what to match>\`; inside the brackets optionally \`dark\` and the route (\`[ref: esc-home @1440 dark /hr]\`); after them optionally \`(phase 2)\` (the phase it gates; untagged items gate the last phase) and the kind \`look:\`, \`behavior:\` or \`content:\` (default look). Results are recorded with plan_check, which ticks the box and writes a \`> check: pass · evidence cmp-… · note\` line under the item
 - \`## Out of scope / risks\``;
 
 /** One problem the checks found. */
@@ -105,6 +106,20 @@ export interface PlanQuery {
     section: string;
 }
 
+/** What a parity item checks (§9.4): how it looks, how it behaves, what it says. */
+export type ParityKind = 'look' | 'behavior' | 'content';
+
+/** The result plan_check recorded for a parity item (its `> check:` line). */
+export interface ParityCheck {
+    status: 'pass' | 'fail' | 'n/a';
+    /** A compare id, a kept screenshot id or an image path ('' when none). */
+    evidence: string;
+    note: string;
+    /** When it was recorded (ISO), '' when the line has none. */
+    at: string;
+    line: number;
+}
+
 /** A parity checklist item. */
 export interface PlanParityItem {
     id: string;
@@ -113,6 +128,16 @@ export interface PlanParityItem {
     width: number | null;
     done: boolean;
     line: number;
+    /** look (default), behavior or content. */
+    kind: ParityKind;
+    /** `dark` in the brackets ('light' otherwise). */
+    mode: 'light' | 'dark';
+    /** The route in the brackets ('' when none). */
+    route: string;
+    /** The phase it gates (`(phase 2)`), '' when untagged (it gates the last phase). */
+    phase: string;
+    /** The latest recorded result. */
+    check?: ParityCheck;
 }
 
 /** A parsed plan. */
@@ -504,11 +529,22 @@ export function parsePlan(markdown: string): ParsedPlan {
     const parity = section(/^parity\b/);
     if (parity)
         for (const l of parity.lines) {
+            // A `> check:` line belongs to the item above it (the latest one wins).
+            const check = parseCheckLine(l.text);
+            if (check) {
+                const last = plan.parity[plan.parity.length - 1];
+                if (last) last.check = { ...check, line: l.line };
+                continue;
+            }
             const it = l.text.match(ITEM_RE);
             if (!it) continue;
             const rest = it[2]!.trim();
             const idm = rest.match(ID_RE);
-            const ref = rest.match(/\[\s*ref\s*:\s*([^\]\s@]+)\s*(?:@\s*(\d{2,5}))?[^\]]*\]/i);
+            const ref = rest.match(/\[\s*ref\s*:\s*([^\]\s@]+)\s*(?:@\s*(\d{2,5}))?([^\]]*)\]/i);
+            const extra = ref ? ref[3] || '' : '';
+            const after = ref ? rest.slice(rest.indexOf(ref[0]) + ref[0].length) : rest;
+            const kind = after.match(/^\s*(?:\(\s*phase[^)]*\)\s*)?\(?\s*(look|behaviou?r|content)\s*[:)]/i);
+            const kindWord = kind ? kind[1]!.toLowerCase() : '';
             plan.parity.push({
                 id: idm ? idm[1]! : '',
                 text: rest,
@@ -516,6 +552,10 @@ export function parsePlan(markdown: string): ParsedPlan {
                 width: ref && ref[2] ? Number(ref[2]) : null,
                 done: it[1] !== ' ',
                 line: l.line,
+                kind: kindWord.startsWith('behav') ? 'behavior' : kindWord === 'content' ? 'content' : 'look',
+                mode: /\bdark\b/i.test(extra) ? 'dark' : 'light',
+                route: (extra.match(/(?:^|\s)(\/[^\s\]]*)/) || [])[1] || '',
+                phase: (rest.match(/\(\s*phase\s*:?\s*([0-9]+(?:\.[0-9]+)?)\s*\)/i) || [])[1] || '',
             });
         }
     return plan;
@@ -731,8 +771,148 @@ export function checkPlan(plan: ParsedPlan, c: PlanCheckContext): PlanProblem[] 
     }
     for (const u of plan.unnamedItems)
         add('error', 'item_id', 'Phases', u.line, `"${u.text.slice(0, 60)}": items need an id (P1.1, P1.2, …).`);
+    // Parallel agents (§8.3): sub-agent owners on parent-only work, one component given to two sub-agents.
+    out.push(...checkPlanOwnership(plan));
 
     return out.sort((a, b) => (a.severity === b.severity ? a.line - b.line : a.severity === 'error' ? -1 : 1));
+}
+
+/* ---------------- Parity results (§9.4) ---------------- */
+
+/** A `> check:` line under a parity item: `> check: pass · evidence cmp-… · 2026-11-28T10:00:00Z · the note`. */
+const CHECK_RE = /^\s*>\s*check\s*:\s*(pass|fail|n\/a)\b\s*(?:·\s*)?(.*)$/i;
+
+/**
+ * Reads a `> check:` line.
+ * @param line a line of the plan
+ * @returns the status, evidence, time and note, or null when the line isn't one
+ */
+export function parseCheckLine(line: string): Omit<ParityCheck, 'line'> | null {
+    const m = String(line || '').match(CHECK_RE);
+    if (!m) return null;
+    let evidence = '';
+    let at = '';
+    const note: string[] = [];
+    for (const part of m[2]!.split(/\s+·\s+/)) {
+        const p = part.trim();
+        if (!p) continue;
+        const ev = p.match(/^evidence\s+(\S+)$/i);
+        if (ev && !evidence) evidence = ev[1]!;
+        else if (/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(p) && !at) at = p;
+        else note.push(p);
+    }
+    return { status: m[1]!.toLowerCase() as ParityCheck['status'], evidence, note: note.join(' · '), at };
+}
+
+/**
+ * Writes a `> check:` line (without indentation).
+ * @param c the result
+ */
+export function formatCheckLine(c: Omit<ParityCheck, 'line'>): string {
+    const note = String(c.note || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 400);
+    return ['> check: ' + c.status, c.evidence ? `evidence ${c.evidence}` : '', c.at, note].filter(Boolean).join(' · ');
+}
+
+/** Where a parity item stands: its recorded result, or open; a look item ticked by hand without evidence is unverified. */
+export type ParityStatus = 'pass' | 'fail' | 'n/a' | 'open' | 'unverified';
+
+/**
+ * A parity item's status for the Build plan tab and the gate (§9.4: pass needs evidence for look items).
+ * @param p the item
+ */
+export function parityStatus(p: PlanParityItem): ParityStatus {
+    if (p.check) {
+        if (p.check.status === 'pass' && p.kind === 'look' && !p.check.evidence) return 'unverified';
+        return p.check.status;
+    }
+    if (!p.done) return 'open';
+    return p.kind === 'look' ? 'unverified' : 'pass';
+}
+
+/**
+ * The parity items a phase must pass before the build goes on (§6.6, §9.4): items tagged `(phase <id>)`, and for the
+ * last phase also the untagged ones. A plan without phases has all of them on its one build.
+ * @param plan the parsed plan
+ * @param phaseId the phase (absent or '' for a plan without phases)
+ * @returns the items and the ones still blocking (not pass or n/a)
+ */
+export function parityGate(
+    plan: ParsedPlan,
+    phaseId?: string
+): { items: PlanParityItem[]; blocking: { id: string; status: ParityStatus }[] } {
+    const last = plan.phases[plan.phases.length - 1]?.id || '';
+    const items = plan.parity.filter((p) =>
+        !plan.phases.length || !phaseId ? true : p.phase ? p.phase === phaseId : phaseId === last
+    );
+    const blocking = items
+        .map((p) => ({ id: p.id || `line ${p.line}`, status: parityStatus(p) }))
+        .filter((b) => b.status !== 'pass' && b.status !== 'n/a');
+    return { items, blocking };
+}
+
+/** Thrown by recordParityCheck for an item the plan doesn't have. */
+export class ParityError extends Error {
+    constructor(
+        readonly code: 'no_item' | 'no_section' | 'evidence_required' | 'evidence_missing' | 'bad_status' | 'no_plan',
+        message: string
+    ) {
+        super(message);
+    }
+}
+
+/**
+ * Records a parity result in the plan's text (§9.4): ticks the item's box for pass and n/a (unticks it for fail),
+ * replaces its `> check:` lines with one new line under it. Only the checkbox and `>` lines change, so the edit
+ * doesn't count as a change since approval (§6.6). Pure: the caller checks the evidence and writes the file.
+ * @param text the plan file
+ * @param id the parity item id (C1)
+ * @param c the result (status, evidence, note, at)
+ * @returns the new text
+ * @throws ParityError when the plan has no parity section or no such item
+ */
+export function recordParityCheck(text: string, id: string, c: Omit<ParityCheck, 'line'>): string {
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = String(text || '').split(/\r?\n/);
+    let start = -1;
+    let end = lines.length;
+    let fence = '';
+    for (let i = 0; i < lines.length; i++) {
+        const f = lines[i]!.match(/^ {0,3}(`{3,}|~{3,})/);
+        if (f) fence = fence ? (f[1]![0] === fence[0] ? '' : fence) : f[1]!;
+        if (fence || !/^ {0,3}##(?!#)\s+/.test(lines[i]!)) continue;
+        if (start >= 0) {
+            end = i;
+            break;
+        }
+        if (/^ {0,3}##\s+parity\b/i.test(lines[i]!)) start = i;
+    }
+    if (start < 0) throw new ParityError('no_section', 'The plan has no "## Parity checklist" section');
+    let at = -1;
+    for (let i = start + 1; i < end; i++) {
+        const it = lines[i]!.match(ITEM_RE);
+        const idm = it ? it[2]!.trim().match(ID_RE) : null;
+        if (idm && idm[1] === id) {
+            at = i;
+            break;
+        }
+    }
+    if (at < 0) throw new ParityError('no_item', `The parity checklist has no item ${id}`);
+    const tick = c.status === 'fail' ? ' ' : 'x';
+    lines[at] = lines[at]!.replace(/^(\s*[-*+]\s+)\[[ xX]\]/, `$1[${tick}]`);
+    // Drop the item's earlier check lines (up to the next item or the section's end).
+    let j = at + 1;
+    while (j < end && !ITEM_RE.test(lines[j]!)) {
+        if (CHECK_RE.test(lines[j]!)) {
+            lines.splice(j, 1);
+            end--;
+        } else j++;
+    }
+    const indent = (lines[at]!.match(/^(\s*)/) || ['', ''])[1] + '  ';
+    lines.splice(at + 1, 0, indent + formatCheckLine(c));
+    return lines.join(eol);
 }
 
 /** How far a phase is: done when every item is ticked (a phase without items counts as done). */

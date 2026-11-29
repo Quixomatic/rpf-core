@@ -14,15 +14,18 @@
     },
     "scripts": {
         "typecheck": "bunx tsc --noEmit",
-        "test": "bun run test/profiles.ts && bun run test/order.ts && bun run test/component-workspace.ts && bun run test/dev-locate.ts && bun run test/discovery.ts && bun run test/plans.ts && bun run test/refs.ts",
+        "test": "bun run test/profiles.ts && bun run test/order.ts && bun run test/component-workspace.ts && bun run test/dev-locate.ts && bun run test/discovery.ts && bun run test/plans.ts && bun run test/refs.ts && bun run test/compare.ts",
         "test:discovery": "bun run test/discovery.ts && bun run test/plans.ts",
         "test:refs": "bun run test/refs.ts",
+        "test:compare": "bun run test/compare.ts",
         "test:color": "bun run test/color.ts"
     },
     "dependencies": {
         "@napi-rs/keyring": "2.1.2",
         "culori": "4.0.2",
         "esbuild": "0.28.2",
+        "pixelmatch": "8.0.0",
+        "pngjs": "7.0.0",
         "prettier": "3.6.1",
         "tailwindcss": "4.3.5",
         "undici": "8.13.1"
@@ -30,6 +33,7 @@
     "devDependencies": {
         "@types/bun": "latest",
         "@types/node": "24.x",
+        "@types/pngjs": "6.0.5",
         "typescript": "5.5.4"
     }
 }

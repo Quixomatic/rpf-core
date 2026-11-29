@@ -194,6 +194,11 @@ export interface BrowserOptions {
     attach?: string;
     /** Profile folder of a launched browser (default .forge/dev/agent-browser of the workspace). */
     profileDir?: string;
+    /**
+     * Which page of the workspace's browser (default ''): parallel agents each drive their own page in the one
+     * browser (.plans/forge-portal-builder.md §8.3), the coordinator's "own tab" rule. Pages are kept per key.
+     */
+    pageKey?: string;
 }
 
 /** A connected browser: rpf's own (launched) or an attached one (never closed by rpf). */
@@ -544,6 +549,46 @@ export class DevPage {
         return (await this.evaluate(`(${LOCATE})(${JSON.stringify(selector)}, ${Math.max(1, Math.floor(max))})`)) || [];
     }
 
+    /**
+     * Emulates `prefers-color-scheme` for the page (ref_compare: the capture browser takes references that way, so
+     * our page is shot the same way on top of the host's dark class).
+     * @param mode light or dark
+     */
+    async colorScheme(mode: 'light' | 'dark'): Promise<void> {
+        await this.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+    }
+
+    /**
+     * The elements under viewport points, across open shadow roots (the innermost element at each point), as
+     * ref_compare names what sits under its changed areas. Same shape as locate's results.
+     * @param points viewport points
+     * @returns one element per point (null where nothing is)
+     */
+    async elementsAt(points: { x: number; y: number }[]): Promise<(LocatedElement | null)[]> {
+        return (
+            (await this.evaluate(`((points) => {
+                const describe = (el) => el.tagName.toLowerCase() + [...el.classList].slice(0, 3).map((c) => '.' + c).join('');
+                return points.map((p) => {
+                    let el = document.elementFromPoint(p.x, p.y);
+                    // Into open shadow roots until the innermost element.
+                    for (let i = 0; el && el.shadowRoot && i < 20; i++) {
+                        const inner = el.shadowRoot.elementFromPoint(p.x, p.y);
+                        if (!inner || inner === el) break;
+                        el = inner;
+                    }
+                    if (!el) return null;
+                    const r = el.getBoundingClientRect();
+                    return {
+                        element: describe(el),
+                        text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
+                        visible: true,
+                        rect: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+                    };
+                });
+            })(${JSON.stringify(points)})`)) || []
+        );
+    }
+
     /** The center of the element a selector finds (scrolled into view), or an error naming the selector. */
     private async point(selector: string): Promise<{ x: number; y: number }> {
         const p = await this.evaluate(`(() => {
@@ -700,16 +745,19 @@ export class DevPage {
 export const agentProfileDir = (dir: string) => join(dir, FORGE_DIR, 'dev', 'agent-browser');
 
 /**
- * Agent sessions per workspace, kept for a long-running host (the MCP server): one browser and one page per
- * workspace folder, opened on first use.
+ * Agent sessions per workspace, kept for a long-running host (the MCP server): one browser per workspace folder and
+ * one page per page key in it (the parent's '' and one per parallel agent), opened on first use.
  */
-const sessions = new Map<string, { browser: AgentBrowser; page: DevPage; session: DevSessionInfo }>();
+const sessions = new Map<
+    string,
+    { browser: AgentBrowser; session: DevSessionInfo; pages: Map<string, Promise<DevPage>> }
+>();
 
 /**
- * The workspace's controlled page, creating the browser and page on first use (and again when the dev server
- * restarted with another URL or key).
+ * The workspace's controlled page for a page key, creating the browser and page on first use (and again when the
+ * dev server restarted with another URL or key, which closes every page of the old browser).
  * @param dir the workspace folder
- * @param o browser options (first use only)
+ * @param o browser options (first use only) and the page key
  */
 export async function agentPage(
     dir: string,
@@ -717,18 +765,53 @@ export async function agentPage(
 ): Promise<{ page: DevPage; session: DevSessionInfo }> {
     const session = readDevSession(dir);
     if (!session) throw new Error(`No rpf dev server runs for ${dir}: start it with \`rpf dev\` in that workspace`);
-    const cur = sessions.get(dir);
-    if (cur && cur.session.enterUrl === session.enterUrl) return { page: cur.page, session };
-    if (cur) {
-        await cur.page.close().catch(() => {});
+    const key = String(o.pageKey || '').slice(0, 120);
+    let cur = sessions.get(dir);
+    if (cur && cur.session.enterUrl !== session.enterUrl) {
+        for (const p of cur.pages.values()) await p.then((x) => x.close()).catch(() => {});
         await cur.browser.close().catch(() => {});
         sessions.delete(dir);
+        cur = undefined;
     }
-    const browser = await openBrowser({ ...o, profileDir: o.profileDir || agentProfileDir(dir) });
-    const page = new DevPage(browser, session);
-    await page.init();
-    sessions.set(dir, { browser, page, session });
-    return { page, session };
+    if (!cur) {
+        const browser = await openBrowser({ ...o, profileDir: o.profileDir || agentProfileDir(dir) });
+        cur = { browser, session, pages: new Map() };
+        sessions.set(dir, cur);
+    }
+    const pages = cur.pages;
+    let page = pages.get(key);
+    if (!page) {
+        const p = new DevPage(cur.browser, session);
+        const opening: Promise<DevPage> = p.init().then(() => p);
+        page = opening;
+        pages.set(key, opening);
+        // A page that failed to open is opened again on the next call instead of being cached.
+        opening.catch(() => pages.get(key) === opening && pages.delete(key));
+    }
+    return { page: await page, session };
+}
+
+/**
+ * Closes one page key's page (a parallel agent finished); the browser and the other pages stay.
+ * @param dir the workspace folder
+ * @param pageKey the page key
+ * @returns true when a page was open
+ */
+export async function closeAgentPage(dir: string, pageKey: string): Promise<boolean> {
+    const cur = sessions.get(dir);
+    const page = cur?.pages.get(pageKey);
+    if (!cur || !page) return false;
+    cur.pages.delete(pageKey);
+    await page.then((x) => x.close()).catch(() => {});
+    return true;
+}
+
+/**
+ * The page keys open for a workspace (tests, diagnostics).
+ * @param dir the workspace folder
+ */
+export function agentPageKeys(dir: string): string[] {
+    return [...(sessions.get(dir)?.pages.keys() || [])];
 }
 
 /** Closes every agent browser this process opened (exit hook). */

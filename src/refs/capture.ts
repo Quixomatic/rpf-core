@@ -163,13 +163,14 @@ export const LANDMARKS: Record<string, string> = {
     h3: 'h3',
     button: 'button,[role=button],input[type=submit]',
     link: 'a[href]',
-    card: '[class*="card" i],article',
+    // A card itself (`card`, `case-card`, `card-body`), not a container of cards (`cards`, `card-grid`).
+    card: '[class~="card" i],[class*="-card " i],[class$="-card" i],article',
     input: 'input:not([type=hidden]):not([type=submit]),textarea,select',
     footer: 'footer,[role=contentinfo]',
 };
 
 /** Collects the first three visible matches of each landmark with their computed styles, rect and text. */
-const STYLES_SCRIPT = `((landmarks, props) => {
+export const STYLES_SCRIPT = `((landmarks, props) => {
   const all = [];
   const walk = (root) => { for (const el of root.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
   walk(document);
