@@ -1000,6 +1000,22 @@ export async function agentPage(
 }
 
 /**
+ * A page of the workspace's agent browser that is already open, without opening a browser or a page: tools that only
+ * need a canvas (re-encoding an image for the model) borrow one when it's there.
+ * @param dir the workspace folder
+ * @returns the page, or null when this process has none open
+ */
+export async function openedAgentPage(dir: string): Promise<DevPage | null> {
+    const cur = sessions.get(dir);
+    if (!cur) return null;
+    for (const p of cur.pages.values()) {
+        const page = await p.catch(() => null);
+        if (page) return page;
+    }
+    return null;
+}
+
+/**
  * Closes one page key's page (a parallel agent finished); the browser and the other pages stay.
  * @param dir the workspace folder
  * @param pageKey the page key

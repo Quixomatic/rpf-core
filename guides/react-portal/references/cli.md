@@ -131,7 +131,7 @@ Keys, as `status` lists them: `page:<route>`, `variant:<route>#<key>`, `panel:<k
 | `rpforge usage app/list-view` | Where a component is placed, with each placement's options |
 | `rpforge data tables <words>` | Tables you can read whose name or label matches (`--scope`, `--extends`) |
 | `rpforge data table <name>` | Fields, types, references, choices with labels, the extends chain |
-| `rpforge data query <table> [query]` | Count and rows (≤ 20) as you; every term checked (`--fields`, `--order-by`, `--display-value`) |
+| `rpforge data query <table> [query]` | Count and rows (≤ 20) as you through the Table API (like `now-sdk query`); every term checked (`--fields`, `--order-by`, `--display-value`, `--offset`) |
 | `rpforge data sample <table> [query]` | A few records (≤ 5, display values) |
 | `rpforge data relations <table>` | Inbound references, many-to-many tables, related lists |
 | `rpforge data stats <table> [query] --group-by state` | Counts, per value with `--group-by` |

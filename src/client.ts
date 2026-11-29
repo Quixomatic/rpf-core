@@ -14,6 +14,24 @@ export { ForgeError };
 
 export const API_BASE = '/api/x_312987_portal/rp_forge';
 
+/** now-sdk query's defaults (@servicenow/sdk-api connector.js QUERY_DEFAULT_LIMIT / QUERY_DEFAULT_TIMEOUT_MS). */
+export const TABLE_API_DEFAULT_LIMIT = 100;
+export const TABLE_API_TIMEOUT_MS = 30000;
+
+/**
+ * The next page's offset from a Table API Link header (`<url…sysparm_offset=20…>;rel="next"`), parsed as now-sdk
+ * parses it.
+ * @param link the Link header (null when absent)
+ * @returns the offset, or null when there is no next page
+ */
+export function nextOffsetOf(link: string | null): number | null {
+    if (!link) return null;
+    const m = link.match(/<[^>]*sysparm_offset=(\d+)[^>]*>;\s*rel="next"/);
+    if (!m) return null;
+    const n = parseInt(m[1]!, 10);
+    return Number.isNaN(n) ? null : n;
+}
+
 /** The X-RP-Client value: rpforge for the CLI (an rpforge/… clientVersion), else forge-mcp. */
 export function clientName(config: Config): 'forge-mcp' | 'rpforge' {
     if (config.clientName) return config.clientName;
@@ -48,11 +66,15 @@ export class ForgeClient {
     /**
      * One authenticated request to the instance: the sign-in's headers, the forge-mcp header, the client
      * certificate when configured. After a 401 the provider gets a fresh credential (OAuth refresh / re-grant)
-     * and the request is sent once more. `forge: false` leaves X-RP-Client off (kill switch tests).
+     * and the request is sent once more. `forge: false` leaves X-RP-Client off (kill switch tests); `timeoutMs`
+     * overrides the configured timeout for this request.
+     * @param pathOrUrl an instance path or a full URL
+     * @param init method, body, JSON body flag, the forge header and a timeout
+     * @returns the response (redirects not followed)
      */
     async send(
         pathOrUrl: string | URL,
-        init: { method?: string; body?: string; json?: boolean; forge?: boolean } = {}
+        init: { method?: string; body?: string; json?: boolean; forge?: boolean; timeoutMs?: number } = {}
     ): Promise<Response> {
         const url = pathOrUrl instanceof URL ? pathOrUrl : new URL(this.config.instance + pathOrUrl);
         const attempt = async (): Promise<Response> => {
@@ -69,7 +91,7 @@ export class ForgeClient {
                     headers: h,
                     body: init.body,
                     redirect: 'manual',
-                    signal: AbortSignal.timeout(this.config.timeoutMs),
+                    signal: AbortSignal.timeout(init.timeoutMs || this.config.timeoutMs),
                 },
                 this.config
             );
@@ -284,18 +306,78 @@ export class ForgeClient {
         table: string,
         o: { query?: string; fields?: string[]; limit?: number; offset?: number; displayValue?: string } = {}
     ): Promise<{ rows: Record<string, unknown>[]; total: number | null }> {
-        const r = await this.platform('GET', '/api/now/table/' + encodeURIComponent(table), {
-            sysparm_query: o.query,
-            sysparm_fields: o.fields && o.fields.length ? o.fields.join(',') : undefined,
-            sysparm_limit: String(o.limit || 10),
-            sysparm_offset: o.offset ? String(o.offset) : undefined,
-            sysparm_display_value: o.displayValue || 'false',
-            sysparm_exclude_reference_link: 'true',
-        });
-        const total = parseInt(r.headers.get('x-total-count') || '', 10);
+        const r = await this.tableApiQuery(table, { ...o, limit: o.limit || 10 });
+        return { rows: r.rows, total: r.total };
+    }
+
+    /**
+     * One page of Table API rows exactly as `now-sdk query` reads them (@servicenow/sdk-api Connector.queryTable):
+     * GET /api/now/table/<table> with sysparm_query, sysparm_limit (default 100), sysparm_offset,
+     * sysparm_display_value (default false), sysparm_exclude_reference_link=true and sysparm_fields, a 30 s timeout,
+     * the stored credential's headers (one retry after a 401), and the next page's offset from the Link header. Runs
+     * as the signed-in user: the platform's ACLs apply, app-scope caller fences don't.
+     * @param table the table
+     * @param o encoded query, fields, limit, offset, display value mode, noCount, timeout
+     * @returns the rows, X-Total-Count (null when absent; counted before row ACLs) and the next offset (null at the end)
+     * @throws ForgeError with the HTTP status (401 / 403 tell the caller to fall back)
+     */
+    async tableApiQuery(
+        table: string,
+        o: {
+            query?: string;
+            fields?: string[];
+            limit?: number;
+            offset?: number;
+            displayValue?: string;
+            noCount?: boolean;
+            timeoutMs?: number;
+        } = {}
+    ): Promise<{ rows: Record<string, unknown>[]; total: number | null; nextOffset: number | null }> {
+        const url = new URL(this.config.instance + '/api/now/table/' + encodeURIComponent(table));
+        // now-sdk's parameters, in its order (buildQueryParams).
+        url.searchParams.set('sysparm_query', o.query || '');
+        url.searchParams.set('sysparm_limit', String(o.limit ?? TABLE_API_DEFAULT_LIMIT));
+        url.searchParams.set('sysparm_offset', String(o.offset || 0));
+        url.searchParams.set('sysparm_display_value', o.displayValue || 'false');
+        url.searchParams.set('sysparm_exclude_reference_link', 'true');
+        if (o.noCount) url.searchParams.set('sysparm_no_count', 'true');
+        if (o.fields && o.fields.length) url.searchParams.set('sysparm_fields', o.fields.join(','));
+        const timeoutMs = o.timeoutMs || TABLE_API_TIMEOUT_MS;
+        let res: Response;
+        try {
+            res = await this.send(url, { timeoutMs });
+        } catch (e) {
+            if ((e as Error)?.name === 'TimeoutError')
+                throw new ForgeError(
+                    504,
+                    'timeout',
+                    `Table API request timed out after ${timeoutMs}ms for table '${table}'`
+                );
+            throw e;
+        }
+        const text = await res.text();
+        let parsed: any = null;
+        try {
+            parsed = text ? JSON.parse(text) : null;
+        } catch {
+            // An HTML error page (wrong URL, login redirect).
+        }
+        if (unauthenticated(res)) throw this.authError(res, platformDetail(parsed));
+        if (!res.ok) {
+            const detail = platformDetail(parsed);
+            throw new ForgeError(
+                res.status,
+                `http_${res.status}`,
+                `Table API request failed for ${table}: HTTP ${res.status}${detail ? ' – ' + detail : ''}`
+            );
+        }
+        if (parsed === null)
+            throw new ForgeError(502, 'bad_response', 'Unexpected non-JSON response from the Table API');
+        const total = parseInt(res.headers.get('x-total-count') || '', 10);
         return {
-            rows: Array.isArray(r.body && r.body.result) ? r.body.result : [],
+            rows: Array.isArray(parsed.result) ? parsed.result : [],
             total: Number.isFinite(total) ? total : null,
+            nextOffset: nextOffsetOf(res.headers.get('link')),
         };
     }
 

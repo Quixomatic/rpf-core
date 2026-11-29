@@ -430,7 +430,7 @@ function recipesBlock(features: string[], patterns: Pattern[] | null): OrientBlo
         return { id: 'recipes', title: 'Data recipes', text: recipesText(patterns, budgetChars('recipes')) };
     const text = features.includes('data-discovery')
         ? 'Before you use a table or a query: `data_find_tables <words>`, `describe_table <name>` (fields, types, choice labels), `data_query` (count and rows; it flags fields that do not exist, which the platform drops silently), `data_relations` (CLI: `rpf data tables|table|query|relations`). Read records in server.js with GlideRecordSecure as the visitor.'
-        : 'Not on this instance yet. For a table: `describe_table <name>` (fields, types, choices); `data_query` runs through the Table API here, without term validation; read records in server.js with GlideRecordSecure as the visitor; list pages filter with encoded queries (`fixedQuery`).';
+        : 'Not on this instance yet. For a table: `describe_table <name>` (fields, types, choices); `data_query` reads rows through the Table API and checks every term; read records in server.js with GlideRecordSecure as the visitor; list pages filter with encoded queries (`fixedQuery`).';
     return { id: 'recipes', title: 'Data recipes', text };
 }
 

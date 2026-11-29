@@ -44,7 +44,7 @@ export const PLAN_FORMAT = `A plan is \`.plans/<slug>.md\`: its first line is \`
 - \`## References\`: reference ids from references/index.json, each with what to match (look, behavior, content)
 - \`## Pages\`: a table \`| Route | Purpose | Pattern | Primitives | Data |\`. Pattern is a find_pattern id, or \`new: <why no pattern fits, 8+ words>\`; Data is \`table · \\\`encoded query\\\`\` with the query the page's widgets really run (a "my" page filters on the user, e.g. \`opened_for=javascript:gs.getUserID()\`), \`table · from the URL\` for a record page, or \`—\`
 - \`## Components\`: new components only, \`| Id | Kind | Starts from | Why | Owner |\` (kind: widget, primitive, block, layout or utility; Starts from: the example or template)
-- \`## Data\`: \`| Table | Query | Roles |\`, every encoded query checked with data_query (no invalid terms). A query data_query can't run because of a cross-scope fence stays in the table (a query_scope_fenced warning, not an error): never move a query into prose to pass the check
+- \`## Data\`: \`| Table | Query | Roles |\`, every encoded query checked with data_query (no invalid terms). A query data_query can't run because of a cross-scope fence stays in the table (a query_scope_fenced warning, not an error): never move a query into prose to pass the check. A query_scope_access warning means data_query reads the table as the user, but a server.js running in the workspace's app may be refused (the table restricts other scopes): read it from the client (useTableQuery) or get the app a read privilege
 - \`## Phases\`: \`### Phase 1: <name>\`, then items \`- [ ] P1.1 <what> (owner: <who>)\`; phase and item ids are unique; the owner is \`parent\` or a sub-agent's name (sub-agents own component folders; portal.mjs, themes, .plans/ and pushes stay with the parent)
 - \`## Parity checklist\`: \`- [ ] C1 [ref: <reference id> @1440] <what to match>\`; inside the brackets optionally \`dark\` and the route (\`[ref: esc-home @1440 dark /hr]\`); after them optionally \`(phase 2)\` (the phase it gates; untagged items gate the last phase) and the kind \`look:\`, \`behavior:\` or \`content:\` (default look). Results are recorded with plan_check, which ticks the box and writes a \`> check: pass · evidence cmp-… · note\` line under the item; never tick a box by hand. A look or content item passes only with evidence (a ref_compare id, a dev_screenshot kept with keep: true, or an image path); a behavior item may pass on its recorded check line. A multi-page plan has at least ${PARITY_MIN} items (two per page up to ${PARITY_MIN}) covering a desktop and a phone width, dark mode and the look
 - \`## Out of scope / risks\``;
@@ -609,9 +609,16 @@ export interface QueryCheck {
     /**
      * The call was refused by a cross-scope fence (React Portal's scope may not read the table), not by the query.
      * The checks warn (`query_scope_fenced`) instead of failing, so the query stays in the plan where it can be read.
-     * Set by whoever runs the query (isScopeFenceError); how such tables get read is still being designed.
+     * Set by whoever runs the query (isScopeFenceError). Since data_query reads rows with the Table API as the user,
+     * this is left for when nothing could read the table.
      */
     fenced?: boolean;
+    /**
+     * The query ran, but the table restricts other scopes (sys_db_object caller access, "accessible from", "can
+     * read") and the workspace's app holds no read privilege: an on-load server.js in that app may be refused. The
+     * checks warn (`query_scope_access`).
+     */
+    scopeAccess?: string;
 }
 
 /**
@@ -950,6 +957,8 @@ export function checkPlan(plan: ParsedPlan, c: PlanCheckContext): PlanProblem[] 
                 q.line,
                 `${label}: invalid terms ${r.invalidTerms.map((t) => `\`${t}\``).join(', ')} (the platform drops them silently).`
             );
+        if (r && !r.error && !r.fenced && r.scopeAccess)
+            add('warning', 'query_scope_access', q.section, q.line, `${label}: ${r.scopeAccess}`);
     }
 
     out.push(...checkQueryFit(plan));

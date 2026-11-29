@@ -6,14 +6,25 @@ import { readManifest } from '../workspace/manifest.ts';
 import { loadCatalog, useOf } from './catalog.ts';
 import { getPattern, type PatternExample } from './patterns.ts';
 import { cut, fallbackNote, hasFeature, instanceInfo } from './instance.ts';
+import {
+    isJournalField,
+    isSensitiveField,
+    parseEncodedQuery,
+    parseFieldList,
+    rebuildQuery,
+    type QueryTerm,
+} from './discovery-rules.ts';
+import { fieldAt, fieldPathProblem, tableSchema } from './schema.ts';
 
 /**
  * ServiceNow data discovery as the signed-in user (.plans/forge-portal-builder.md §5): read-only, capped, sensitive
- * fields never returned, record values only while the instance's sample policy allows them. Instances with the
- * `data-discovery` feature answer through the Forge API's routes (GlideRecordSecure, every query term validated);
- * the client-side tools (stats, GraphQL, Table API) and the fallbacks for older instances use the platform REST APIs
- * with the same user, which enforce the same ACLs. Plus the live example tools: where a component is used and what an
- * example page places.
+ * fields never returned, record values only while the instance's sample policy allows them. Rows (data_query,
+ * data_sample, data_table_api) come from the platform Table API exactly as `now-sdk query` reads them, with every query
+ * term checked against the dictionary through the same API (schema.ts), so tables of other scopes answer as they do
+ * for the user; the Forge API's /data/query (GlideRecordSecure in React Portal's scope) is the fallback when the Table
+ * API refuses the user. Table search, describe and relations use the Forge API's routes (instances with the
+ * `data-discovery` feature); stats and GraphQL the platform APIs. Plus the live example tools: where a component is
+ * used and what an example page places.
  */
 
 /** Rows per query (the routes' cap too). */
@@ -234,168 +245,271 @@ export interface QueryInput {
     fields?: string[];
     orderBy?: string;
     limit?: number;
+    /** The first row (sysparm_offset), for the next page: a result's nextOffset. */
+    offset?: number;
     displayValue?: boolean | 'all';
 }
 
-/** The fields a query returns when none are asked for: these, where the table has them. */
-const DEFAULT_FIELDS = ['sys_id', 'number', 'name', 'short_description', 'state', 'active', 'sys_updated_on'];
+/** The default columns without `fields` (the route's list): sys_id, the display field and these where they exist. */
+const DEFAULT_FIELDS = ['number', 'name', 'short_description', 'title', 'state', 'active', 'sys_updated_on'];
+
+/** One rejected query term or field. */
+interface InvalidTerm {
+    term: string;
+    field: string;
+    reason: string;
+}
 
 /**
- * data_query (sample: data_sample): a validated encoded query, run as the user (GET /data/query): the count, capped
- * rows (policy-gated), invalidTerms (terms on fields that don't exist, which the platform drops silently) and the
- * appliedQuery. Older instances: the Table API, marked `validated: false` (no term validation).
+ * A display value option as the Table API spells it.
+ * @param dv the input (undefined: the mode's default)
+ * @param sample sample mode (display values by default)
+ */
+const displayParam = (dv: QueryInput['displayValue'], sample: boolean) =>
+    dv === undefined ? (sample ? 'true' : 'false') : dv === 'all' ? 'all' : String(!!dv);
+
+/**
+ * data_query (sample: data_sample): rows read exactly the way `now-sdk query` reads them (the platform Table API as
+ * the signed-in user, so tables of other scopes, such as HR, answer like they do for now-sdk), with rpf's checks on
+ * top. Every term's field (dot-walks included) is checked against the dictionary through the same API; unknown ones
+ * come back in invalidTerms and are left out of appliedQuery, which is what really runs (the platform would drop them
+ * silently). `javascript:` is refused; rows are capped (≤ 20, samples ≤ 5), strings cut, password / encrypted /
+ * journal values never returned, and record values only while the instance's sample policy allows them (counts and
+ * field presence otherwise). The count is X-Total-Count, counted before row ACLs: marked approximate when the page
+ * came back shorter than it should. When the Table API refuses the user (401 / 403: no REST access, an OAuth scope),
+ * the Forge API's /data/query answers instead (source: 'forge-api').
  * @param client the Forge client
  * @param o the query
  * @param sample sample mode (≤ 5 rows, display values by default)
- * @returns the route's answer, or the Table API fallback's
+ * @returns the result (source: 'table-api' or 'forge-api')
  */
 export async function dataQuery(client: ForgeClient, o: QueryInput, sample = false): Promise<Record<string, unknown>> {
-    checkTable(o.table);
-    const info = await instanceInfo(client);
-    const limit = sample ? clamp(o.limit, MAX_SAMPLE_ROWS, MAX_SAMPLE_ROWS) : clamp(o.limit, 10, MAX_ROWS);
-    if (/javascript:/i.test(String(o.query || '')))
-        throw new ForgeError(400, 'query_refused', 'javascript: values are refused in encoded queries');
-    if (hasFeature(info, 'data-discovery')) {
-        const dv =
-            o.displayValue === undefined ? undefined : o.displayValue === 'all' ? 'all' : String(!!o.displayValue);
-        return client.get('/data/query', {
-            table: o.table,
-            query: o.query,
-            fields: o.fields && o.fields.length ? o.fields.join(',') : undefined,
-            orderBy: o.orderBy,
-            limit,
-            displayValue: dv,
-            mode: sample ? 'sample' : undefined,
-        });
-    }
-    let query = String(o.query || '');
-    if (o.orderBy) {
-        const desc = o.orderBy.startsWith('-');
-        query += `${query ? '^' : ''}ORDERBY${desc ? 'DESC' : ''}${o.orderBy.replace(/^-/, '')}`;
-    }
-    const r = await tableApiRead(client, {
-        table: o.table,
-        query,
-        fields: o.fields,
-        limit,
-        displayValue:
-            o.displayValue === undefined
-                ? sample
-                    ? 'true'
-                    : 'false'
-                : o.displayValue === 'all'
-                  ? 'all'
-                  : String(!!o.displayValue),
-    });
-    return {
-        ...r,
-        sample,
-        validated: false,
-        warning:
-            'No term validation: this instance has no data-discovery feature (React Portal before 1.74). A condition on a field that does not exist is dropped silently by the platform, so check every field with describe_table.',
-    };
-}
-
-/** Field types of a table, from GET /table (memoized per client for five minutes). */
-const typeMemo = new WeakMap<ForgeClient, Map<string, { at: number; types: Record<string, string> | null }>>();
-
-/**
- * Field name → internal type of a table (null when the user can't describe it).
- * @param client the Forge client
- * @param table the table
- */
-async function fieldTypes(client: ForgeClient, table: string): Promise<Record<string, string> | null> {
-    let m = typeMemo.get(client);
-    if (!m) typeMemo.set(client, (m = new Map()));
-    const hit = m.get(table);
-    if (hit && Date.now() - hit.at < 300_000) return hit.types;
-    let types: Record<string, string> | null = null;
-    try {
-        const d: any = await client.get('/table', { name: table });
-        types = {};
-        for (const f of Array.isArray(d && d.fields) ? d.fields : []) types[String(f.name)] = String(f.type || '');
-    } catch {
-        types = null;
-    }
-    m.set(table, { at: Date.now(), types });
-    return types;
+    return readRows(client, o, { sample, validate: true });
 }
 
 /**
- * A Table API read with the discovery rules: sensitive and journal fields left out (by their dictionary type),
- * strings cut, rows capped and byte-budgeted, values withheld while samples are off.
+ * data_table_api: exactly what `useTableQuery` would get from the platform Table API (raw values by default), with
+ * the discovery rules on top (caps, sensitive fields left out, the sample policy). No term validation, no fallback.
  * @param client the Forge client
- * @param o table, encoded query, fields, limit, display value mode
- * @returns the rows (or field presence), the count and what was left out
+ * @param o table, encoded query, fields, limit (≤ 20), displayValue
+ * @returns the rows and the count
  */
-async function tableApiRead(
+export async function dataTableApi(client: ForgeClient, o: QueryInput): Promise<Record<string, unknown>> {
+    return readRows(client, o, { sample: false, validate: false });
+}
+
+/**
+ * The Table API read behind data_query, data_sample and data_table_api.
+ * @param client the Forge client
+ * @param o the query
+ * @param mode sample mode; validate (term checks and the Forge API fallback)
+ * @returns the result
+ */
+async function readRows(
     client: ForgeClient,
-    o: { table: string; query?: string; fields?: string[]; limit: number; displayValue: string }
+    o: QueryInput,
+    mode: { sample: boolean; validate: boolean }
 ): Promise<Record<string, unknown>> {
-    const info = await instanceInfo(client);
-    const types = await fieldTypes(client, o.table);
-    const asked = o.fields && o.fields.length ? o.fields : null;
-    const fields = asked || (types ? DEFAULT_FIELDS.filter((f) => f in types) : ['sys_id']);
+    checkTable(o.table);
+    const { sample, validate } = mode;
+    const limit = sample ? clamp(o.limit, MAX_SAMPLE_ROWS, MAX_SAMPLE_ROWS) : clamp(o.limit, 10, MAX_ROWS);
+    const offset = Math.max(0, parseInt(String(o.offset ?? 0), 10) || 0);
+    const parsed = parseEncodedQuery(String(o.query || ''));
+    if (parsed.refused) throw new ForgeError(400, 'query_refused', parsed.refused);
+    const dv = displayParam(o.displayValue, sample);
+    const [info, schema] = await Promise.all([instanceInfo(client), tableSchema(client, o.table)]);
+
+    // Term checks: every field path once.
+    const problems = new Map<string, Promise<string>>();
+    const problemOf = (path: string) => {
+        if (!problems.has(path)) problems.set(path, fieldPathProblem(client, o.table, path));
+        return problems.get(path)!;
+    };
+    const checks = !!schema && validate;
+    const invalidTerms: InvalidTerm[] = [];
+    const bad = new Set<QueryTerm>();
+    if (checks)
+        for (const t of parsed.terms) {
+            if (t.kind === 'text') continue;
+            const reason =
+                t.kind === 'invalid'
+                    ? 'not a term this check can read (field, operator, value)'
+                    : await problemOf(t.field);
+            if (reason) {
+                bad.add(t);
+                invalidTerms.push({ term: t.raw, field: t.field, reason });
+            }
+        }
+    let appliedQuery = checks ? rebuildQuery(parsed.terms, (t) => !bad.has(t)) : String(o.query || '').trim();
+
+    // Columns: the requested ones that exist, else sys_id, the display field and the common ones the table has.
+    const invalidFields: InvalidTerm[] = [];
+    const list = parseFieldList((o.fields || []).join(','));
+    for (const f of list.invalid) invalidFields.push({ term: f, field: f, reason: 'not a field name' });
+    let fields: string[] = [];
+    for (const f of list.fields) {
+        const reason = schema ? await problemOf(f) : '';
+        if (reason) invalidFields.push({ term: f, field: f, reason });
+        else fields.push(f);
+    }
+    if (!list.fields.length) {
+        fields = ['sys_id'];
+        if (schema && schema.displayField && schema.fields[schema.displayField]) fields.push(schema.displayField);
+        for (const f of DEFAULT_FIELDS)
+            if (fields.length < 8 && !fields.includes(f) && schema && schema.fields[f]) fields.push(f);
+    }
+
+    const ob = String(o.orderBy || '').trim();
+    if (ob) {
+        const desc = ob.startsWith('-');
+        const field = desc ? ob.slice(1) : ob;
+        const reason = /^[a-z_][a-z0-9_.]*$/.test(field) ? (checks ? await problemOf(field) : '') : 'not a field name';
+        if (reason) invalidFields.push({ term: ob, field, reason });
+        else appliedQuery += `${appliedQuery ? '^' : ''}ORDERBY${desc ? 'DESC' : ''}${field}`;
+    }
+
+    // Sensitive and journal fields by their dictionary entry (the last hop's, for dot-walks).
     const sensitive: string[] = [];
     const journals: string[] = [];
-    const kept = fields.filter((f) => {
-        const t = types && f.indexOf('.') < 0 ? types[f] || '' : '';
-        if (SENSITIVE_TYPES.includes(t)) return !sensitive.push(f);
-        if (JOURNAL_TYPES.includes(t)) return !journals.push(f);
-        return true;
-    });
-    const unknown = types ? kept.filter((f) => f.indexOf('.') < 0 && !(f in types)) : [];
-    const { rows, total } = await client.tableQuery(o.table, {
-        query: o.query,
-        fields: kept,
-        limit: o.limit,
-        displayValue: o.displayValue,
-    });
+    const kept: string[] = [];
+    for (const f of fields) {
+        const fi = schema ? await fieldAt(client, o.table, f) : null;
+        if (fi && isSensitiveField(fi.type, fi.attributes)) sensitive.push(f);
+        else if (fi && isJournalField(fi.type)) journals.push(f);
+        else kept.push(f);
+    }
+    if (!kept.length) kept.push('sys_id');
+
+    let page: Awaited<ReturnType<ForgeClient['tableApiQuery']>>;
+    try {
+        page = await client.tableApiQuery(o.table, {
+            query: appliedQuery,
+            fields: kept,
+            limit,
+            offset,
+            displayValue: dv,
+        });
+    } catch (e) {
+        const status = (e as ForgeError).status;
+        if (!validate || (status !== 401 && status !== 403)) throw e;
+        return forgeApiQuery(client, o, sample, limit, String((e as Error).message || e));
+    }
+    const { rows, total, nextOffset } = page;
+
+    // Fields the user may not read come back missing from every row (field ACLs), not empty.
+    const hidden = rows.length ? kept.filter((f) => rows.every((r) => !(f in r))) : [];
+    const expected = total === null ? rows.length : Math.max(0, Math.min(limit, total - offset));
+    const approximate = total !== null && rows.length < expected;
     const out: Record<string, unknown> = {
         table: o.table,
-        query: o.query || '',
-        fields: kept,
+        query: String(o.query || ''),
+        appliedQuery,
+        invalidTerms,
         count: total ?? rows.length,
-        source: 'table-api',
+        ...(approximate
+            ? {
+                  countApproximate: true,
+                  countNote: `X-Total-Count counts rows before ACLs: this page returned ${rows.length} of ${expected} expected, so the user may see fewer than ${total}.`,
+              }
+            : {}),
+        fields: kept,
+        limit,
+        ...(offset ? { offset } : {}),
+        sample,
         samples: info.recordSamples,
+        source: 'table-api',
+        validated: checks,
+        ...(nextOffset !== null ? { nextOffset } : {}),
+        ...(hidden.length ? { hiddenFields: hidden } : {}),
         ...(sensitive.length ? { sensitiveFields: sensitive } : {}),
         ...(journals.length ? { journalFields: journals } : {}),
-        ...(unknown.length ? { unknownFields: unknown } : {}),
-        ...(types ? {} : { note: 'The table could not be described, so field types were not checked.' }),
+        ...(invalidFields.length ? { invalidFields } : {}),
     };
+    if (validate && !schema)
+        out.note =
+            'The table could not be described (sys_dictionary and the Forge API), so terms and field types were not checked.';
+    if (invalidTerms.length)
+        out.warning =
+            'Some terms name fields that do not exist; the platform silently drops such conditions, so they were left out of appliedQuery and the count. Fix them before using this query in a widget.';
+    if (!validate)
+        out.warning =
+            'No term validation (data_table_api): a condition on a field that does not exist is dropped silently by the platform; data_query checks every term.';
     if (!info.recordSamples) {
         const presence: Record<string, number> = {};
         for (const r of rows)
             for (const f of kept) {
                 const v = (r as any)[f];
-                if (v !== '' && v !== null && v !== undefined) presence[f] = (presence[f] || 0) + 1;
+                const raw = v && typeof v === 'object' ? (v.value ?? v.display_value) : v;
+                if (raw !== '' && raw !== null && raw !== undefined) presence[f] = (presence[f] || 0) + 1;
             }
-        return { ...out, examined: rows.length, fieldPresence: presence, warning: SAMPLES_OFF };
+        return {
+            ...out,
+            rows: [],
+            rowsExamined: rows.length,
+            fieldPresence: presence,
+            note: [out.note, SAMPLES_OFF].filter(Boolean).join(' '),
+        };
     }
     const capped = capRows(rows.map((r) => cutStrings(r) as Record<string, unknown>));
     return { ...out, rows: capped.rows, ...(capped.truncated ? { truncated: true } : {}) };
 }
 
 /**
- * data_table_api: exactly what `useTableQuery` would get from the platform Table API (raw values by default), with
- * the discovery rules on top (caps, sensitive fields left out, the sample policy). No term validation.
+ * The fallback when the Table API refuses the user: the Forge API's /data/query (GlideRecordSecure inside React
+ * Portal's scope, so other scopes' caller-restricted tables refuse it). Instances without data-discovery have no
+ * route: the Table API's refusal stands.
  * @param client the Forge client
- * @param o table, encoded query, fields, limit (≤ 20), displayValue
- * @returns the rows and the count
+ * @param o the query
+ * @param sample sample mode
+ * @param limit the clamped limit
+ * @param why the Table API's refusal
+ * @returns the route's answer, marked source: 'forge-api'
+ * @throws ForgeError naming both refusals when the route fails too
  */
-export async function dataTableApi(client: ForgeClient, o: QueryInput): Promise<Record<string, unknown>> {
-    checkTable(o.table);
-    if (/javascript:/i.test(String(o.query || '')))
-        throw new ForgeError(400, 'query_refused', 'javascript: values are refused in encoded queries');
-    const r = await tableApiRead(client, {
-        table: o.table,
-        query: o.query,
-        fields: o.fields,
-        limit: clamp(o.limit, 10, MAX_ROWS),
-        displayValue:
-            o.displayValue === undefined ? 'false' : o.displayValue === 'all' ? 'all' : String(!!o.displayValue),
-    });
-    return { ...r, validated: false };
+async function forgeApiQuery(
+    client: ForgeClient,
+    o: QueryInput,
+    sample: boolean,
+    limit: number,
+    why: string
+): Promise<Record<string, unknown>> {
+    const info = await instanceInfo(client);
+    if (!hasFeature(info, 'data-discovery'))
+        throw new ForgeError(
+            403,
+            'table_api_refused',
+            `${why} (and this instance has no Forge API /data/query to fall back on)`
+        );
+    try {
+        const r: any = await client.get('/data/query', {
+            table: o.table,
+            query: o.query,
+            fields: o.fields && o.fields.length ? o.fields.join(',') : undefined,
+            orderBy: o.orderBy,
+            limit,
+            displayValue: o.displayValue === undefined ? undefined : displayParam(o.displayValue, sample),
+            mode: sample ? 'sample' : undefined,
+        });
+        return {
+            ...r,
+            source: 'forge-api',
+            validated: true,
+            tableApiError: why,
+            note: [
+                r && r.note,
+                `The Table API refused this user (${why}): React Portal's /data/query answered instead.`,
+            ]
+                .filter(Boolean)
+                .join(' '),
+        };
+    } catch (e) {
+        const fe = e as ForgeError;
+        throw new ForgeError(
+            fe.status || 403,
+            fe.code || 'query_failed',
+            `The Table API refused this user (${why}), and the Forge API's /data/query failed too: ${fe.message}`
+        );
+    }
 }
 
 /* ---------------- stats ---------------- */

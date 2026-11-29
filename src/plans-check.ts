@@ -4,6 +4,8 @@ import type { ForgeClient } from './client.ts';
 import { dataQuery } from './discover/data.ts';
 import { hasFeature, instanceInfo } from './discover/instance.ts';
 import { loadInstancePatterns, workspacePatterns } from './discover/patterns.ts';
+import { hasReadPrivilege, scopeIdOf, tableAccess } from './discover/schema.ts';
+import { instanceKey, readManifest } from './workspace/manifest.ts';
 import {
     checkPlan,
     isScopeFenceError,
@@ -75,20 +77,117 @@ export async function planContext(dir: string, client: ForgeClient | null): Prom
     }
 }
 
+/** React Portal's own scope: whose scripts run a workspace's server.js when the workspace names no app. */
+const PORTAL_SCOPE = 'x_312987_portal';
+
 /**
- * Runs each distinct query of a plan through data_query (one row each; the count and invalidTerms are what matter).
+ * The app whose scope a workspace's on-load server.js runs in: the workspace manifest's app for this instance (else
+ * its first instance's), else React Portal's own scope.
+ * @param client the instance's client
+ * @param dir the workspace folder ('' for none)
+ * @returns the scope name and its sys_id ('' when it couldn't be resolved)
+ */
+export async function workspaceApp(client: ForgeClient, dir: string): Promise<{ scope: string; id: string }> {
+    try {
+        const m = dir ? readManifest(dir) : null;
+        const inst = m ? m.instances[instanceKey(client.instance)] || Object.values(m.instances)[0] : null;
+        if (inst && inst.app && inst.app.scope && inst.app.id) return { scope: inst.app.scope, id: inst.app.id };
+    } catch {
+        // An unreadable manifest: React Portal's scope below.
+    }
+    try {
+        return { scope: PORTAL_SCOPE, id: await scopeIdOf(client, PORTAL_SCOPE) };
+    } catch {
+        return { scope: PORTAL_SCOPE, id: '' };
+    }
+}
+
+/**
+ * Why a table rpf can read may still refuse a server.js running in another app's scope ('' when nothing says so):
+ * the table is accessible from its own scope only, its "Can read" for other scopes is off, or it has Caller
+ * Restriction and the app holds no allowed read privilege (sys_db_object, sys_scope_privilege, read with the Table
+ * API). Tables of the app's own scope never warn.
+ * @param client the instance's client
+ * @param table the table
+ * @param app the reading app (workspaceApp)
+ * @returns the note
+ */
+export async function scopeAccessNote(
+    client: ForgeClient,
+    table: string,
+    app: { scope: string; id: string }
+): Promise<string> {
+    const a = await tableAccess(client, table);
+    if (!a || a.scope === app.scope || (app.id && a.scopeId === app.id)) return '';
+    const reasons: string[] = [];
+    if (a.access === 'package_private') reasons.push(`it is accessible from ${a.scope} only`);
+    else {
+        if (!a.readAccess) reasons.push(`its "Can read" for other application scopes is off`);
+        if (a.callerAccess === '2') {
+            const allowed = app.id ? await hasReadPrivilege(client, app.id, table) : null;
+            if (allowed !== true)
+                reasons.push(
+                    `it has Caller Restriction and ${app.scope} holds no allowed read privilege on it${allowed === null ? ' (sys_scope_privilege could not be read)' : ''}`
+                );
+        }
+    }
+    if (!reasons.length) return '';
+    return `rpf reads ${table} (${a.scope}) as you through the Table API, but an on-load server.js running in ${app.scope} may be refused: ${reasons.join('; ')}. Read it from the client (useTableQuery) or give ${app.scope} a read privilege.`;
+}
+
+/** The platform's "Me" dynamic filter (sys_filter_option_dynamic, script gs.getUserID()). */
+const DYNAMIC_ME = 'DYNAMIC90d1921e5f510100a9ad2572f2b477fe';
+
+/**
+ * A plan query data_query will run: `field=javascript:gs.getUserID()` (how plans write "my" filters, which
+ * data_query refuses as a script) becomes the platform's equivalent "Me" dynamic filter, so the rest of the query
+ * still gets checked. Any other `javascript:` stays (and is refused).
+ * @param query the plan's encoded query
+ * @returns the query to run
+ */
+export function checkableQuery(query: string): string {
+    return String(query || '').replace(
+        /([^!<>=])=\s*javascript:\s*gs\.(?:getUserID\(\)|getUser\(\)\.getID\(\))/g,
+        (_m, before) => before + DYNAMIC_ME
+    );
+}
+
+/**
+ * Runs each distinct query of a plan through data_query (one row each; the count and invalidTerms are what matter),
+ * and notes tables a server.js in the workspace's app may not read (scopeAccessNote).
  * @param client the instance's client
  * @param plan the parsed plan
+ * @param dir the workspace folder (its app decides the scope notes; React Portal's scope without one)
  * @returns results by queryKey
  */
-export async function runPlanQueries(client: ForgeClient, plan: ParsedPlan): Promise<Map<string, QueryCheck>> {
+export async function runPlanQueries(
+    client: ForgeClient,
+    plan: ParsedPlan,
+    dir = ''
+): Promise<Map<string, QueryCheck>> {
     const out = new Map<string, QueryCheck>();
+    const notes = new Map<string, Promise<string>>();
+    let app: Promise<{ scope: string; id: string }> | null = null;
+    const noteFor = (table: string) => {
+        app = app || workspaceApp(client, dir);
+        const a = app;
+        if (!notes.has(table))
+            notes.set(
+                table,
+                a.then((x) => scopeAccessNote(client, table, x)).catch(() => '')
+            );
+        return notes.get(table)!;
+    };
     for (const q of plan.queries) {
         const key = queryKey(q.table, q.query);
         if (out.has(key)) continue;
         try {
-            const r: any = await dataQuery(client, { table: q.table, query: q.query, limit: 1 });
-            out.set(key, { invalidTerms: Array.isArray(r?.invalidTerms) ? r.invalidTerms.map(String) : [] });
+            const r: any = await dataQuery(client, { table: q.table, query: checkableQuery(q.query), limit: 1 });
+            const invalidTerms = Array.isArray(r?.invalidTerms)
+                ? r.invalidTerms.map((t: any) => String(t && typeof t === 'object' ? t.term : t))
+                : [];
+            const scopeAccess = await noteFor(q.table);
+            out.set(key, { invalidTerms, ...(scopeAccess ? { scopeAccess } : {}) });
         } catch (e) {
             const error = String((e as Error)?.message || e).split('\n')[0]!;
             // A cross-scope refusal says nothing about the query itself: the checks warn instead of failing.
@@ -131,7 +230,7 @@ export async function checkPlanFile(
     const plan = parsePlan(text);
     const client = o.offline ? null : o.client;
     const facts = await planContext(o.dir, client);
-    const queries = client ? await runPlanQueries(client, plan) : null;
+    const queries = client ? await runPlanQueries(client, plan, o.dir || '') : null;
     const rel = relative(o.dir || '.', abs)
         .split(sep)
         .join('/');
