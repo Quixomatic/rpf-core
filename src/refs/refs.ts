@@ -274,7 +274,8 @@ export function addFiles(dir: string, input: AddFilesInput): RefEntry {
     const now = new Date().toISOString();
     const existing = input.into ? getRef(dir, input.into) : null;
     if (input.into && !existing) throw new RefError('not_found', `No reference "${input.into}"`);
-    if (existing?.source.path) throw new RefError('linked', `"${existing.id}" links a folder; add files to a new reference`);
+    if (existing?.source.path)
+        throw new RefError('linked', `"${existing.id}" links a folder; add files to a new reference`);
     const id = existing?.id || freeRefId(dir, input.id || input.title || input.files[0]!.name);
     const folder = join(refsDir(dir), id);
     mkdirSync(folder, { recursive: true });
@@ -324,7 +325,8 @@ export function linkFolder(
     const real = realpathSync.native(p);
     const ws = existsSync(dir) ? realpathSync.native(dir) : resolve(dir);
     // Linking the workspace itself (or a folder inside it) would just duplicate what the file tools already read.
-    if (inside(ws, real)) throw new RefError('bad_path', 'That folder is inside the workspace; the file tools read it already');
+    if (inside(ws, real))
+        throw new RefError('bad_path', 'That folder is inside the workspace; the file tools read it already');
     const id = freeRefId(dir, input.id || input.title || basename(real));
     return saveRef(dir, {
         id,
@@ -370,7 +372,11 @@ export function updateRef(dir: string, id: string, patch: RefPatch): RefEntry {
         if (patch.notes.trim()) next.notes = patch.notes.slice(0, 8000);
         else delete next.notes;
     }
-    if (patch.tags) next.tags = patch.tags.map((t) => t.trim()).filter(Boolean).slice(0, 20);
+    if (patch.tags)
+        next.tags = patch.tags
+            .map((t) => t.trim())
+            .filter(Boolean)
+            .slice(0, 20);
     if (patch.description !== undefined) {
         if (patch.description.trim()) next.description = patch.description.trim().slice(0, 8000);
         else delete next.description;
@@ -424,7 +430,11 @@ function inside(root: string, child: string): boolean {
  */
 function baseOf(dir: string, r: RefEntry): string {
     const base = r.source.path ? r.source.path : join(refsDir(dir), r.id);
-    if (!existsSync(base)) throw new RefError('missing', `${r.source.path ? 'The linked folder' : 'The reference folder'} ${base} is gone`);
+    if (!existsSync(base))
+        throw new RefError(
+            'missing',
+            `${r.source.path ? 'The linked folder' : 'The reference folder'} ${base} is gone`
+        );
     return realpathSync.native(base);
 }
 
@@ -439,7 +449,9 @@ function baseOf(dir: string, r: RefEntry): string {
  */
 export function resolveInRef(dir: string, r: RefEntry, p: string): { abs: string; rel: string } {
     const base = baseOf(dir, r);
-    const raw = String(p || '').trim().replace(/\\/g, '/');
+    const raw = String(p || '')
+        .trim()
+        .replace(/\\/g, '/');
     if (isAbsolute(raw) || /^[a-z]:/i.test(raw)) throw new RefError('bad_path', 'Paths are relative to the reference');
     const joined = resolve(base, raw || '.');
     if (!inside(base, joined)) throw new RefError('bad_path', `${raw} is outside the reference`);
@@ -515,12 +527,17 @@ export type RefReadResult =
  * @param o path (relative to the reference), from / to (1-based lines)
  * @throws RefError for an unknown reference or a refused path
  */
-export function readRefFile(dir: string, id: string, o: { path?: string; from?: number; to?: number } = {}): RefReadResult {
+export function readRefFile(
+    dir: string,
+    id: string,
+    o: { path?: string; from?: number; to?: number } = {}
+): RefReadResult {
     const r = getRef(dir, id);
     if (!r) throw new RefError('not_found', `No reference "${id}" (ref_list lists them)`);
     const { abs, rel } = resolveInRef(dir, r, o.path || '');
     const st = statSync(abs);
-    if (st.isDirectory()) return { id, path: rel, kind: 'folder', ...listFolder(baseOf(dir, r), abs), license: r.license };
+    if (st.isDirectory())
+        return { id, path: rel, kind: 'folder', ...listFolder(baseOf(dir, r), abs), license: r.license };
     const buf = readFileSync(abs);
     if (buf.subarray(0, 8192).includes(0) || isRefImage(abs))
         return {
@@ -534,7 +551,11 @@ export function readRefFile(dir: string, id: string, o: { path?: string; from?: 
         };
     const lines = buf.toString('utf8').split('\n');
     const from = Math.max(1, Math.floor(o.from || 1));
-    const to = Math.min(lines.length, Math.max(from, Math.floor(o.to || from + REF_READ_MAX_LINES - 1)), from + REF_READ_MAX_LINES - 1);
+    const to = Math.min(
+        lines.length,
+        Math.max(from, Math.floor(o.to || from + REF_READ_MAX_LINES - 1)),
+        from + REF_READ_MAX_LINES - 1
+    );
     return {
         id,
         path: rel,
@@ -573,7 +594,8 @@ export function viewRef(dir: string, id: string, file?: string): RefView {
     if (!want) throw new RefError('no_image', `"${id}" has no image (ref_read lists its files)`);
     const { abs, rel } = resolveInRef(dir, r, want);
     const mimeType = REF_IMAGE_TYPES[extname(abs).toLowerCase()];
-    if (!mimeType) throw new RefError('not_image', `${rel} is not an image (png, jpeg, gif, webp); read it with ref_read`);
+    if (!mimeType)
+        throw new RefError('not_image', `${rel} is not an image (png, jpeg, gif, webp); read it with ref_read`);
     const buf = readFileSync(abs);
     return {
         id,

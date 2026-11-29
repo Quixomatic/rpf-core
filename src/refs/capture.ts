@@ -4,7 +4,16 @@ import type { ForgeClient } from '../client.ts';
 import { openBrowser, type AgentBrowser } from '../dev/agent.ts';
 import { mintSession } from '../dev/session.ts';
 import { FORGE_DIR } from '../workspace/layout.ts';
-import { DEFAULT_LICENSE, RefError, freeRefId, getRef, refsDir, saveRef, type RefEntry, type RefLicense } from './refs.ts';
+import {
+    DEFAULT_LICENSE,
+    RefError,
+    freeRefId,
+    getRef,
+    refsDir,
+    saveRef,
+    type RefEntry,
+    type RefLicense,
+} from './refs.ts';
 
 /**
  * URL capture (.plans/forge-portal-builder.md §7.4): the capture browser opens a page at each requested width and
@@ -230,7 +239,8 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
         await cdp.send('Runtime.enable', {}, sid);
         mkdirSync(folder, { recursive: true });
         // A capture again replaces the old screenshots (other widths would otherwise linger).
-        for (const f of existing?.files || []) if (/^\d+-(light|dark)\.png$/.test(f)) rmSync(join(folder, f), { force: true });
+        for (const f of existing?.files || [])
+            if (/^\d+-(light|dark)\.png$/.test(f)) rmSync(join(folder, f), { force: true });
         const files: string[] = [];
         let title = '';
         for (const mode of modes)
@@ -241,7 +251,11 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
                     { width, height: mobile ? 844 : 900, deviceScaleFactor: 1, mobile },
                     sid
                 );
-                await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] }, sid);
+                await cdp.send(
+                    'Emulation.setEmulatedMedia',
+                    { features: [{ name: 'prefers-color-scheme', value: mode }] },
+                    sid
+                );
                 const loaded = cdp
                     .waitFor((m) => m.method === 'Page.loadEventFired' && m.sessionId === sid, timeoutMs)
                     .catch(() => null);
@@ -263,7 +277,11 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
                 log(`captured ${name} (${width}×${height})`);
                 // The DOM and styles once, from the first width and mode (the widest light one by default).
                 if (files.length === 1) {
-                    const dom = await cdp.send('Runtime.evaluate', { expression: DOM_SCRIPT, returnByValue: true }, sid);
+                    const dom = await cdp.send(
+                        'Runtime.evaluate',
+                        { expression: DOM_SCRIPT, returnByValue: true },
+                        sid
+                    );
                     let html = stripScripts(String(dom.result?.value || ''));
                     if (Buffer.byteLength(html) > MAX_DOM_BYTES)
                         html = html.slice(0, MAX_DOM_BYTES) + '\n<!-- cut: the document was larger than 2 MB -->';
@@ -302,7 +320,8 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
         });
     } finally {
         if (browser) {
-            if (contextId) await browser.cdp.send('Target.disposeBrowserContext', { browserContextId: contextId }).catch(() => {});
+            if (contextId)
+                await browser.cdp.send('Target.disposeBrowserContext', { browserContextId: contextId }).catch(() => {});
             await browser.close().catch(() => {});
         }
     }
@@ -347,7 +366,9 @@ export async function captureReference(
     if (!input.instance) return captureUrl(dir, input, o);
     if (!o.client) throw new RefError('no_instance', 'instance: true needs an rpf profile for this workspace');
     const base = new URL(o.client.instance);
-    const target = /^https?:\/\//i.test(input.url) ? new URL(input.url) : new URL(input.url.startsWith('/') ? input.url : `/${input.url}`, base);
+    const target = /^https?:\/\//i.test(input.url)
+        ? new URL(input.url)
+        : new URL(input.url.startsWith('/') ? input.url : `/${input.url}`, base);
     if (target.host !== base.host)
         throw new RefError('bad_url', `instance: true captures pages of ${base.host} only (got ${target.host})`);
     const cookies = await instanceCookies(o.client);

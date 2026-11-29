@@ -56,7 +56,10 @@ const OUTSIDE = join(TMP, 'site');
 mkdirSync(WS, { recursive: true });
 mkdirSync(join(OUTSIDE, 'src'), { recursive: true });
 writeFileSync(join(WS, 'portal.mjs'), 'export default {};\n');
-writeFileSync(join(OUTSIDE, 'src', 'Header.tsx'), Array.from({ length: 3000 }, (_, i) => `// line ${i + 1}`).join('\n'));
+writeFileSync(
+    join(OUTSIDE, 'src', 'Header.tsx'),
+    Array.from({ length: 3000 }, (_, i) => `// line ${i + 1}`).join('\n')
+);
 writeFileSync(join(OUTSIDE, 'secret.txt'), 'outside');
 mkdirSync(join(OUTSIDE, 'node_modules', 'x'), { recursive: true });
 writeFileSync(join(OUTSIDE, 'node_modules', 'x', 'i.js'), '');
@@ -87,14 +90,20 @@ try {
     // Update, captions
     const u = updateRef(WS, 'brand', { license: 'own', notes: 'our logo', title: 'Our brand' });
     ok('update: license, notes, title', u.license === 'own' && u.notes === 'our logo' && u.title === 'Our brand');
-    ok('update: bad license refused', codeOf(() => updateRef(WS, 'brand', { license: 'gpl' as any })) === 'bad_license');
+    ok(
+        'update: bad license refused',
+        codeOf(() => updateRef(WS, 'brand', { license: 'gpl' as any })) === 'bad_license'
+    );
     ok('main image: first image', mainImage(u) === 'Logo.png');
     updateRef(WS, 'brand', { describe: { file: 'Logo.png', text: 'A blue square logo.' } });
     const v = viewRef(WS, 'brand');
     ok('view: base64 + mime', v.mimeType === 'image/png' && Buffer.from(v.base64, 'base64').equals(PNG));
     ok('view: cached description (main image)', v.description === 'A blue square logo.', v.description);
     ok('view: other image without one', viewRef(WS, 'brand', 'hero.png').description === '');
-    ok('index keeps the description, not notes', !JSON.parse(readFileSync(join(WS, 'references', 'index.json'), 'utf8')).refs[0].notes);
+    ok(
+        'index keeps the description, not notes',
+        !JSON.parse(readFileSync(join(WS, 'references', 'index.json'), 'utf8')).refs[0].notes
+    );
     ok('view: a text file refused', codeOf(() => viewRef(WS, 'notes', 'notes.md')) === 'not_image');
 
     // Folder links and read rules
@@ -103,14 +112,26 @@ try {
     const site = linkFolder(WS, { path: OUTSIDE, title: 'Channel guide site' });
     ok('link: kind source, no copy', site.kind === 'source' && site.files.length === 0 && !!site.source.path);
     const list = readRefFile(WS, site.id) as any;
-    ok('read: a link lists its files', list.kind === 'folder' && list.entries.some((e: any) => e.path === 'src/Header.tsx'));
+    ok(
+        'read: a link lists its files',
+        list.kind === 'folder' && list.entries.some((e: any) => e.path === 'src/Header.tsx')
+    );
     ok('read: node_modules skipped', !list.entries.some((e: any) => e.path.startsWith('node_modules')));
     const page = readRefFile(WS, site.id, { path: 'src/Header.tsx', from: 10, to: 12 }) as any;
-    ok('read: paging', page.kind === 'text' && page.from === 10 && page.to === 12 && page.content === '// line 10\n// line 11\n// line 12');
+    ok(
+        'read: paging',
+        page.kind === 'text' &&
+            page.from === 10 &&
+            page.to === 12 &&
+            page.content === '// line 10\n// line 11\n// line 12'
+    );
     const capped = readRefFile(WS, site.id, { path: 'src/Header.tsx' }) as any;
     ok('read: 2000 lines at most', capped.to === 2000 && capped.totalLines === 3000);
     ok('read: .. refused', codeOf(() => readRefFile(WS, site.id, { path: '../ws/portal.mjs' })) === 'bad_path');
-    ok('read: absolute refused', codeOf(() => readRefFile(WS, site.id, { path: join(OUTSIDE, 'secret.txt') })) === 'bad_path');
+    ok(
+        'read: absolute refused',
+        codeOf(() => readRefFile(WS, site.id, { path: join(OUTSIDE, 'secret.txt') })) === 'bad_path'
+    );
     let linked = false;
     try {
         symlinkSync(join(WS), join(OUTSIDE, 'escape'), 'junction');
@@ -119,7 +140,10 @@ try {
         // No symlink rights: the escape check is covered by the .. case.
     }
     if (linked)
-        ok('read: symlink escape refused', codeOf(() => readRefFile(WS, site.id, { path: 'escape/portal.mjs' })) === 'bad_path');
+        ok(
+            'read: symlink escape refused',
+            codeOf(() => readRefFile(WS, site.id, { path: 'escape/portal.mjs' })) === 'bad_path'
+        );
     ok('read: binary image hint', (readRefFile(WS, 'brand', { path: 'hero.png' }) as any).kind === 'binary');
     ok('read: unknown ref', codeOf(() => readRefFile(WS, 'nope')) === 'not_found');
 
@@ -129,16 +153,31 @@ try {
     // Remove (the user's Remove only) never touches a linked folder
     removeRef(WS, site.id);
     ok('remove: gone from the index', !getRef(WS, site.id) && existsSync(join(OUTSIDE, 'src', 'Header.tsx')));
-    ok('list: survivors', listRefs(WS).map((r) => r.id).join(',') === 'brand,notes');
+    ok(
+        'list: survivors',
+        listRefs(WS)
+            .map((r) => r.id)
+            .join(',') === 'brand,notes'
+    );
 
     // Capture: input rules and script stripping
     ok('capture: file: refused', codeOf(() => captureTargets({ url: 'file:///etc/passwd' })) === 'bad_url');
-    ok('capture: widths range', codeOf(() => captureTargets({ url: 'https://x.test', widths: [100] })) === 'bad_widths');
-    ok('capture: defaults 1440 + 390, light', JSON.stringify(captureTargets({ url: 'https://x.test' }).widths) === '[1440,390]');
+    ok(
+        'capture: widths range',
+        codeOf(() => captureTargets({ url: 'https://x.test', widths: [100] })) === 'bad_widths'
+    );
+    ok(
+        'capture: defaults 1440 + 390, light',
+        JSON.stringify(captureTargets({ url: 'https://x.test' }).widths) === '[1440,390]'
+    );
     const stripped = stripScripts(
         '<div onclick="x()"><script>alert(1)</script><a href="javascript:evil()">a</a><link rel="modulepreload" href="/m.js"><noscript>n</noscript></div>'
     );
-    ok('strip: scripts, handlers, javascript:, preloads', !/script|onclick|javascript|modulepreload|noscript/i.test(stripped), stripped);
+    ok(
+        'strip: scripts, handlers, javascript:, preloads',
+        !/script|onclick|javascript|modulepreload|noscript/i.test(stripped),
+        stripped
+    );
     ok('capture profile is not the agent browser', captureProfileDir(WS) !== agentProfileDir(WS));
 
     // Capture: a real page in the capture browser
@@ -173,7 +212,9 @@ try {
         ok('capture: kind url, default license', ref.kind === 'url' && ref.license === 'study-only');
         ok(
             'capture: a PNG per width and mode',
-            ['1024-light.png', '390-light.png', '1024-dark.png', '390-dark.png'].every((f) => existsSync(join(folder, f))),
+            ['1024-light.png', '390-light.png', '1024-dark.png', '390-dark.png'].every((f) =>
+                existsSync(join(folder, f))
+            ),
             ref.files
         );
         ok('capture: title from the page', ref.title === 'Fixture page', ref.title);
@@ -181,15 +222,29 @@ try {
         ok('capture: DOM saved without scripts', dom.includes('<h1>Welcome</h1>') && !/<script/i.test(dom));
         ok('capture: shadow roots serialized', dom.includes('From the shadow'));
         const styles = JSON.parse(readFileSync(join(folder, 'styles.json'), 'utf8'));
-        ok('capture: header styles', styles.landmarks?.header?.[0]?.styles?.['background-color'] === 'rgb(10, 20, 30)', styles.landmarks?.header);
+        ok(
+            'capture: header styles',
+            styles.landmarks?.header?.[0]?.styles?.['background-color'] === 'rgb(10, 20, 30)',
+            styles.landmarks?.header
+        );
         ok('capture: card radius', styles.landmarks?.card?.[0]?.styles?.['border-radius'] === '12px');
         ok('capture: shadow h2 found', styles.landmarks?.h2?.[0]?.text === 'From the shadow');
-        ok('capture: the cookies reached that page', cookiesSeen.some((c) => c.includes('glide_session=abc')));
+        ok(
+            'capture: the cookies reached that page',
+            cookiesSeen.some((c) => c.includes('glide_session=abc'))
+        );
         const before = cookiesSeen.length;
         await captureUrl(WS, { url, widths: [800], id: 'second' }, { settleMs: 100 });
         const after = cookiesSeen.slice(before);
-        ok('capture browser: no cookies carried to the next capture', after.length > 0 && after.every((c) => !c.includes('glide_session')), after);
-        ok('capture again: same id replaces files', (await captureUrl(WS, { url, widths: [600], id: ref.id }, { settleMs: 50 })).files[0] === '600-light.png');
+        ok(
+            'capture browser: no cookies carried to the next capture',
+            after.length > 0 && after.every((c) => !c.includes('glide_session')),
+            after
+        );
+        ok(
+            'capture again: same id replaces files',
+            (await captureUrl(WS, { url, widths: [600], id: ref.id }, { settleMs: 50 })).files[0] === '600-light.png'
+        );
         ok('capture: old widths removed', !existsSync(join(folder, '1024-light.png')));
         let failedLoad = '';
         try {
