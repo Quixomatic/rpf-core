@@ -921,6 +921,133 @@ export function phaseDone(p: PlanPhase): boolean {
 }
 
 /**
+ * The phase a build resumes at: the given phase while it has open items, otherwise the first unfinished phase after
+ * it, otherwise the first unfinished one anywhere (null when every phase is done). A phase pointer left on a finished
+ * phase (a build that stopped after ticking it) must not send that phase again.
+ * @param plan the parsed plan
+ * @param phaseId the phase the record points at ('' or absent: none)
+ */
+export function resumePhase(plan: ParsedPlan, phaseId?: string): PlanPhase | null {
+    const at = plan.phases.findIndex((p) => p.id === phaseId);
+    if (at >= 0 && !phaseDone(plan.phases[at]!)) return plan.phases[at]!;
+    return plan.phases.slice(at + 1).find((p) => !phaseDone(p)) || plan.phases.find((p) => !phaseDone(p)) || null;
+}
+
+/* ---------------- workspace_check problems against a plan ---------------- */
+
+/** A record the push dry run refused because it points at a record the request doesn't create. */
+export interface MissingReference {
+    /** The refusing record's key (`item:primary/Employee/HR knowledge`). */
+    record: string;
+    /** The reference field (`page`), or `owner`. */
+    field: string;
+    /** The key it points at (`page:kb`). */
+    ref: string;
+}
+
+/** A missing reference to a page that a later, unfinished phase of the plan creates. */
+export interface ForwardReference extends MissingReference {
+    /** The page's route. */
+    route: string;
+    /** The phase that mentions the route. */
+    phase: string;
+}
+
+/**
+ * The instance's single errors in a refused apply_workspace: the error's `details.errors` when present, otherwise
+ * its message (`apply_workspace refused (chunk 1 of 1): a; b; c`) split back into its parts.
+ * @param reason the refusal message
+ * @param details the error's details (`{ errors: string[] }` from the instance)
+ */
+export function refusalErrors(reason: string, details?: unknown): string[] {
+    const listed = (details as { errors?: unknown } | undefined)?.errors;
+    if (Array.isArray(listed) && listed.length) return listed.map(String);
+    const text = String(reason || '');
+    const m = /^apply_workspace refused(?: \([^)]*\))?: ([\s\S]*)$/.exec(text);
+    return (m ? m[1]! : text)
+        .split('; ')
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+/**
+ * Reads one refusal error as a missing reference (`<record>: <field>: @<key> is not created by this request`, the
+ * instance's checkRef, or `<record>: owner @<key> …`); null for any other error.
+ * @param error one error of refusalErrors
+ */
+export function missingReference(error: string): MissingReference | null {
+    const m = /^(.+?): (?:([a-z_]+): |(owner) )@?(\S+) is not created by this request$/.exec(String(error || ''));
+    return m ? { record: m[1]!, field: m[2] || m[3]!, ref: m[4]! } : null;
+}
+
+/**
+ * The unfinished phases that mention a route as a word (`` `kb` ``, "the kb page"; `kb/article` doesn't count for
+ * `kb`), in their title or items.
+ * @param plan the parsed plan
+ * @param route the route (a leading slash is ignored)
+ * @param after only phases after this index (-1: all)
+ */
+export function phasesMentioning(plan: ParsedPlan, route: string, after = -1): PlanPhase[] {
+    const r = String(route || '').replace(/^\//, '');
+    if (!r) return [];
+    const word = new RegExp(`(^|[^\\w/-])/?${r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-])`);
+    return plan.phases
+        .slice(after + 1)
+        .filter((p) => !phaseDone(p) && (word.test(p.title) || p.items.some((i) => word.test(i.text))));
+}
+
+/**
+ * Splits a workspace_check result into what stops a build at the end of a phase and what is expected mid-build
+ * (§6.6): the push dry run refusing records that point at pages a later, unfinished phase of the approved plan
+ * creates (a menu item for a page phase 4 builds) is expected; every other problem (a refused write for another
+ * reason, compile errors, Prettier, conflicts, lint) still blocks. Pure, so Forge's auto-continue and the CLI read
+ * check results the same way.
+ * @param output the workspace_check tool output (`{ result }` or the result itself)
+ * @param plan the parsed plan
+ * @param phaseId the phase that just ended ('' or absent: none, so nothing counts as a later phase)
+ * @returns the blocking problems (readable lines) and the expected forward references
+ */
+export function checkGate(
+    output: unknown,
+    plan: ParsedPlan,
+    phaseId?: string
+): { blocking: string[]; forward: ForwardReference[] } {
+    const o = output as Record<string, any> | null | undefined;
+    const r = (o && typeof o === 'object' && 'result' in o ? o.result : o) as Record<string, any> | null | undefined;
+    if (!r || typeof r !== 'object') return { blocking: [], forward: [] };
+    const at = phaseId ? plan.phases.findIndex((p) => p.id === phaseId) : -1;
+    const blocking: string[] = [];
+    const forward: ForwardReference[] = [];
+    /** Sorts one refusal error into forward or blocking. */
+    const sort = (error: string) => {
+        const ref = missingReference(error);
+        const route = ref && ref.ref.startsWith('page:') ? ref.ref.slice('page:'.length) : '';
+        const phase = route && at >= 0 ? phasesMentioning(plan, route, at)[0] : undefined;
+        if (ref && phase) forward.push({ ...ref, route, phase: phase.id });
+        else blocking.push(error);
+    };
+    const problems: string[] = Array.isArray(r.problems) ? r.problems.map(String) : [];
+    const push = r.instance?.push;
+    for (const p of problems) {
+        if (!p.startsWith('push refused: ')) {
+            blocking.push(p);
+            continue;
+        }
+        const reason = push?.refused && push.reason ? String(push.reason) : p.slice('push refused: '.length);
+        const errors = Array.isArray(push?.errors) ? push.errors.map(String) : refusalErrors(reason);
+        // A refusal that isn't apply_workspace's list (conflicts, an update set no longer in progress) blocks as is.
+        if (!/^apply_workspace refused/.test(reason) && !Array.isArray(push?.errors)) blocking.push(p);
+        else for (const e of errors) sort(e);
+    }
+    // Older or partial outputs: ok false (or errors) without a problems list still stop the build.
+    if (!problems.length && (r.ok === false || r.clean === false || (Array.isArray(r.errors) && r.errors.length)))
+        blocking.push(
+            ...(Array.isArray(r.errors) && r.errors.length ? r.errors.map(String) : ['workspace_check failed'])
+        );
+    return { blocking, forward };
+}
+
+/**
  * A short text of the problems for the agent (a write's result, Claude's hook context).
  * @param path the plan
  * @param problems the problems

@@ -9,12 +9,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
     PLAN_MARKER,
+    checkGate,
     checkPlan,
     implementPrompt,
     isPlanMarkdown,
     isPlanPath,
+    missingReference,
     parsePlan,
     phaseDone,
+    phasesMentioning,
+    refusalErrors,
+    resumePhase,
     planHash,
     planSlug,
     planTitle,
@@ -230,6 +235,96 @@ ok(
     'implementPrompt: whole plan',
     implementPrompt('.plans/hr.md', 'X').startsWith('PLEASE IMPLEMENT THIS PLAN (.plans/hr.md):\n')
 );
+
+// The phase a build resumes at (B9 run A: the card offered the finished phase 2 again).
+{
+    const BUILD = `${PLAN_MARKER}
+# Build
+
+## Phases
+### Phase 1: Shell
+- [x] P1.1 Menu with items for \`hr-cases\` and \`kb\`
+### Phase 2: Home
+- [x] P2.1 Home page
+### Phase 3: Cases
+- [ ] P3.1 \`hr-cases\` page titled "My cases"
+- [ ] P3.2 \`case\` page
+### Phase 4: Knowledge
+- [ ] P4.1 \`kb\`, \`kb/article\` pages
+`;
+    const bp = parsePlan(BUILD);
+    ok('resumePhase: a finished phase moves on to the next unfinished one', resumePhase(bp, '2')?.id === '3');
+    ok('resumePhase: an unfinished phase stays', resumePhase(bp, '3')?.id === '3');
+    ok('resumePhase: no pointer takes the first unfinished phase', resumePhase(bp, undefined)?.id === '3');
+    ok(
+        'resumePhase: every phase done is null',
+        resumePhase(parsePlan(BUILD.replace(/- \[ \]/g, '- [x]')), '4') === null
+    );
+
+    // The instance's refusal for menu items whose pages later phases create (run A's exact message).
+    const REASON =
+        'apply_workspace refused (chunk 1 of 1): item:primary/Employee/HR knowledge: page: @page:kb is not created by this request; item:primary/Employee/My HR cases: page: @page:hr-cases is not created by this request';
+    const errs = refusalErrors(REASON);
+    ok('refusalErrors splits the message', errs.length === 2 && errs[1]!.startsWith('item:primary/Employee/My HR'));
+    ok('refusalErrors prefers details.errors', refusalErrors(REASON, { errors: ['a', 'b', 'c'] }).length === 3);
+    const mr = missingReference(errs[0]!);
+    ok(
+        'missingReference reads record, field and key',
+        mr?.record === 'item:primary/Employee/HR knowledge' && mr.field === 'page' && mr.ref === 'page:kb',
+        mr
+    );
+    ok('missingReference: other errors are null', missingReference('page:x: bad sys_id') === null);
+    ok(
+        'phasesMentioning: kb is in phase 4, not as kb/article only',
+        phasesMentioning(bp, 'kb', 1)
+            .map((p) => p.id)
+            .join() === '4' && phasesMentioning(bp, 'article', -1).length === 0
+    );
+    ok(
+        'phasesMentioning: finished phases do not count',
+        phasesMentioning(bp, 'hr-cases')
+            .map((p) => p.id)
+            .join() === '3'
+    );
+
+    const out = (problems: string[], reason = REASON) => ({
+        result: { ok: false, problems, instance: { push: { refused: true, reason } } },
+    });
+    let g = checkGate(out([`push refused: ${REASON}`]), bp, '2');
+    ok(
+        'checkGate: references to pages later phases create do not block',
+        g.blocking.length === 0 && g.forward.map((f) => `${f.route}@${f.phase}`).join() === 'kb@4,hr-cases@3',
+        g
+    );
+    g = checkGate(out([`push refused: ${REASON}`]), bp, '4');
+    ok('checkGate: on the last phase they block', g.blocking.length === 2 && g.forward.length === 0, g);
+    g = checkGate(out(['1 file(s) not Prettier-formatted', `push refused: ${REASON}`]), bp, '2');
+    ok('checkGate: other problems still block', g.blocking.join() === '1 file(s) not Prettier-formatted', g);
+    const unplanned = REASON.replace('@page:kb', '@page:faq');
+    g = checkGate(out([`push refused: ${unplanned}`], unplanned), bp, '2');
+    ok(
+        'checkGate: a page no later phase mentions blocks',
+        g.blocking.length === 1 && /page:faq/.test(g.blocking[0]!),
+        g
+    );
+    const conflicts = 'Conflicts (or records without a known base) are open';
+    g = checkGate(out([`push refused: ${conflicts}`], conflicts), bp, '2');
+    ok('checkGate: a refusal that is not a record list blocks', g.blocking.length === 1, g);
+    g = checkGate(
+        {
+            result: {
+                ok: false,
+                problems: [`push refused: ${REASON}`],
+                instance: { push: { refused: true, reason: REASON, errors: errs.concat('page:x: bad sys_id') } },
+            },
+        },
+        bp,
+        '2'
+    );
+    ok('checkGate: uses the listed errors', g.blocking.join() === 'page:x: bad sys_id' && g.forward.length === 2, g);
+    ok('checkGate: a clean check passes', checkGate({ ok: true, problems: [] }, bp, '2').blocking.length === 0);
+    ok('checkGate: ok false without problems blocks', checkGate({ ok: false }, bp, '2').blocking.length === 1);
+}
 
 // Files: the skip list, the references index, the offline file check.
 const TMP = mkdtempSync(join(tmpdir(), 'forge-plans-'));

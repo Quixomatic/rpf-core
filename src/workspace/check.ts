@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import type { ForgeClient } from '../client.ts';
@@ -7,6 +7,15 @@ import { ensureForgeDir, formatFile, roots } from './layout.ts';
 import { analyze, report, recordOfPath, type Analysis } from './status.ts';
 import { checkComponents, dryRunPush } from './push.ts';
 import { captureCoverage } from './capture.ts';
+import {
+    isPlanMarkdown,
+    missingReference,
+    parsePlan,
+    phasesMentioning,
+    PLANS_DIR,
+    refusalErrors,
+    type MissingReference,
+} from '../plans.ts';
 
 /**
  * workspace_check (.plans/forge-local-workspace.md §5): everything a push would run into, in one report, with
@@ -21,6 +30,8 @@ import { captureCoverage } from './capture.ts';
  *               counters, scope). Its planHash can be pushed directly. When the push is refused (conflicts),
  *               the changed components are still compiled.
  *   updateSet   (updateSet: true) the update-set coverage of capture.ts
+ *   missingRefs a refused dry run's records that point at records the request doesn't create, with the
+ *               unfinished plan phases that mention each page (expected mid-build: plans.ts checkGate)
  */
 
 export interface CheckArgs {
@@ -188,6 +199,44 @@ function tscCheck(a: Analysis, files: string[]): Record<string, unknown> {
     };
 }
 
+/* ---------------- Missing references ---------------- */
+
+/** A missing reference with the plan phases that say they create it. */
+interface MissingRefReport extends MissingReference {
+    /** Unfinished phases of the workspace's plans that mention the page's route (pages only). */
+    plannedIn?: { plan: string; phase: string }[];
+}
+
+/**
+ * The records a refused dry run points at that the request doesn't create, each with the unfinished plan phases
+ * (`.plans/*.md`) that mention the page's route: a menu item for a page a later phase builds is expected mid-build,
+ * which the agent (and Forge's auto-continue) can tell from a real problem.
+ * @param dir the workspace folder
+ * @param errors the refusal's single errors
+ */
+function missingRefs(dir: string, errors: string[]): MissingRefReport[] {
+    const refs = errors.map(missingReference).filter((r): r is MissingReference => !!r);
+    if (!refs.length) return [];
+    const plans: { path: string; plan: ReturnType<typeof parsePlan> }[] = [];
+    try {
+        for (const f of readdirSync(join(dir, PLANS_DIR))) {
+            if (!/\.md$/i.test(f)) continue;
+            const text = readFileSync(join(dir, PLANS_DIR, f), 'utf8');
+            if (isPlanMarkdown(text)) plans.push({ path: `${PLANS_DIR}/${f}`, plan: parsePlan(text) });
+        }
+    } catch {
+        // No .plans/ folder: nothing is planned.
+    }
+    return refs.map((r) => {
+        if (!r.ref.startsWith('page:')) return r;
+        const route = r.ref.slice('page:'.length);
+        const plannedIn = plans.flatMap((p) =>
+            phasesMentioning(p.plan, route).map((ph) => ({ plan: p.path, phase: ph.id }))
+        );
+        return plannedIn.length ? { ...r, plannedIn } : r;
+    });
+}
+
 /* ---------------- The tool ---------------- */
 
 export async function check(client: ForgeClient, args: CheckArgs): Promise<Record<string, unknown>> {
@@ -238,11 +287,27 @@ export async function check(client: ForgeClient, args: CheckArgs): Promise<Recor
     else if (updateSet && !(updateSet as any).ok)
         problems.push(`${(updateSet as any).counts.gaps} record(s) not captured in the update set`);
 
+    // A refusal's single errors, and the ones that only point at records the request doesn't create yet.
+    const refusal = push.refused && /^apply_workspace refused/.test(String(push.reason || ''));
+    const pushErrors = refusal ? refusalErrors(String(push.reason), push.details) : [];
+    const missing = missingRefs(a.dir, pushErrors);
+    const planned = missing.filter((m) => m.plannedIn);
+    const hints: string[] = [];
+    if (missing.length)
+        hints.push(
+            `${missing.length} record(s) point at ${missing.length === 1 ? 'a record' : 'records'} the workspace doesn't have (${[...new Set(missing.map((m) => m.ref))].join(', ')}): ` +
+                (planned.length === missing.length
+                    ? 'each is a page an unfinished plan phase creates, so this is expected until that phase is built (the push stays refused until then).'
+                    : 'create them, or take the records out (or set active: false) until their target exists.')
+        );
+
     return {
         dir: a.dir,
         portal: a.inst.portal,
         ok: !problems.length,
         problems,
+        missingRefs: missing.length ? missing : undefined,
+        hints: hints.length ? hints : undefined,
         status: {
             counts: rep.counts,
             conflicts: rep.conflicts.length ? rep.conflicts : undefined,
@@ -259,7 +324,12 @@ export async function check(client: ForgeClient, args: CheckArgs): Promise<Recor
             compiles,
             compileProblems: compileProblems.length ? compileProblems : undefined,
             push: push.refused
-                ? { refused: true, reason: push.reason, conflicts: push.conflicts }
+                ? {
+                      refused: true,
+                      reason: push.reason,
+                      errors: pushErrors.length ? pushErrors : undefined,
+                      conflicts: push.conflicts,
+                  }
                 : {
                       nothingToPush: push.nothingToPush,
                       planHash: push.planHash,
