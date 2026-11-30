@@ -290,16 +290,17 @@ export const BUNDLED_CATALOG: [string, string][] = [
     ],
 ];
 
+/** The kit manifest the host program registered (setKitManifest): the dev host build it ships or links. */
+let registeredKitManifest = '';
+
 /**
- * The installed (or workspace-linked) @quixomatic/rpf-dev-host build's kit-manifest.json, for source runs.
- * @returns its path, or '' when the package can't be resolved from here
+ * Registers where the dev host's kit-manifest.json is. The CLI does this at startup: it owns the dev host build
+ * (assets/dev-host in the package, the linked @quixomatic/rpf-dev-host in a source run), which rpf-core can't find
+ * on its own (it doesn't depend on the dev host).
+ * @param file the kit-manifest.json path ('' to clear)
  */
-function devHostManifest(): string {
-    try {
-        return fileURLToPath(import.meta.resolve('@quixomatic/rpf-dev-host/dist/kit-manifest.json'));
-    } catch {
-        return '';
-    }
+export function setKitManifest(file: string): void {
+    registeredKitManifest = file;
 }
 
 /**
@@ -309,12 +310,10 @@ function devHostManifest(): string {
  */
 export function kitModules(file?: string): string[] {
     const here = dirname(fileURLToPath(import.meta.url));
+    // An explicit file, else the registered one, else the copy next to a bundle (<bundle>/../assets/dev-host).
     const candidates = file
         ? [file]
-        : [
-              join(here, '..', 'assets', 'dev-host', 'kit-manifest.json'),
-              devHostManifest(),
-          ].filter(Boolean);
+        : [registeredKitManifest, join(here, '..', 'assets', 'dev-host', 'kit-manifest.json')].filter(Boolean);
     for (const c of candidates) {
         try {
             if (!existsSync(c)) continue;
