@@ -1,10 +1,28 @@
 {
-    "name": "@quixomatic/forge-core",
+    "name": "@quixomatic/rpf-core",
     "version": "0.1.0",
-    "private": true,
-    "description": "Shared core of the Forge MCP and the rpforge CLI: profiles and credentials, sign-in providers, the Forge API client and the local workspace engine. Never published on its own; rpforge bundles it.",
-    "type": "module",
+    "description": "Shared core of the rpf CLI, its MCP server and Forge: instance profiles and sign-in, the Forge API client, discovery, local workspaces, plans, refs, component templates, guides and examples for React Portal on ServiceNow. TypeScript source, meant to be bundled.",
+    "keywords": [
+        "servicenow",
+        "react-portal",
+        "rpf",
+        "forge"
+    ],
     "license": "MIT",
+    "author": "TurboForge LLC",
+    "homepage": "https://github.com/Quixomatic/rpf-core#readme",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/Quixomatic/rpf-core.git"
+    },
+    "bugs": {
+        "url": "https://github.com/Quixomatic/rpf-core/issues"
+    },
+    "type": "module",
+    "publishConfig": {
+        "access": "public",
+        "provenance": true
+    },
     "engines": {
         "node": ">=24"
     },
@@ -12,6 +30,17 @@
         ".": "./src/index.ts",
         "./*": "./src/*"
     },
+    "imports": {
+        "#src/*": "./src/*"
+    },
+    "files": [
+        "src",
+        "guides",
+        "examples",
+        "LICENSE",
+        "README.md",
+        "CHANGELOG.md"
+    ],
     "scripts": {
         "typecheck": "bunx tsc --noEmit",
         "test": "bun run test/profiles.ts && bun run test/order.ts && bun run test/component-workspace.ts && bun run test/dev-locate.ts && bun run test/dev-agent.ts && bun run test/discovery.ts && bun run test/table-api.ts && bun run test/plans.ts && bun run test/plan-create.ts && bun run test/refs.ts && bun run test/compare.ts && bun run test/model-image.ts && bun run test/annotations.ts && bun run test/forge-lock.ts && bun run test/dev-close.ts && node --experimental-transform-types --no-warnings test/dev-close.ts",

@@ -291,6 +291,18 @@ export const BUNDLED_CATALOG: [string, string][] = [
 ];
 
 /**
+ * The installed (or workspace-linked) @quixomatic/rpf-dev-host build's kit-manifest.json, for source runs.
+ * @returns its path, or '' when the package can't be resolved from here
+ */
+function devHostManifest(): string {
+    try {
+        return fileURLToPath(import.meta.resolve('@quixomatic/rpf-dev-host/dist/kit-manifest.json'));
+    } catch {
+        return '';
+    }
+}
+
+/**
  * The host kit's module specifiers from the dev host's kit-manifest.json (the kit rpf bundles).
  * @param file an explicit kit-manifest.json path
  * @returns the specifiers, sorted ([] when no manifest is found)
@@ -301,9 +313,8 @@ export function kitModules(file?: string): string[] {
         ? [file]
         : [
               join(here, '..', 'assets', 'dev-host', 'kit-manifest.json'),
-              join(here, '..', '..', 'dev-host', 'dist', 'kit-manifest.json'),
-              join(here, '..', '..', 'rpforge', 'assets', 'dev-host', 'kit-manifest.json'),
-          ];
+              devHostManifest(),
+          ].filter(Boolean);
     for (const c of candidates) {
         try {
             if (!existsSync(c)) continue;

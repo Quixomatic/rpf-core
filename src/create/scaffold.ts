@@ -220,7 +220,7 @@ export interface ScaffoldOptions {
     /** Display name (default: from the key). */
     name?: string;
     description?: string;
-    /** An example id (packages/rpforge/examples) to start from instead of the kind's template. */
+    /** An example id (rpf-core/examples) to start from instead of the kind's template. */
     from?: string;
     /** The instance's React Portal version, for the example's `requires` check ('' = unknown, not checked). */
     reactPortal?: string;

@@ -9,7 +9,7 @@ import { meetsVersion } from './compat.ts';
  * component workspace…). The CLI (`rpf examples`), the MCP (`examples`, `scaffold_component { from }`) and the
  * orientation's index read the same folder, so all three agree.
  *
- * Where it is: packages/rpforge/examples (index.json + one folder per example). The built CLI carries it next to
+ * Where it is: rpf-core/examples (index.json + one folder per example). The built CLI carries it next to
  * dist/ (dist/../examples); from source this module finds it at ../../rpforge/examples. FORGE_EXAMPLES_DIR overrides.
  *
  * Every example is original code written for rpf (MIT). React Portal's own components appear only by reference (a
@@ -35,8 +35,9 @@ export interface ExampleInfo {
 export function examplesDir(): string {
     if (process.env.FORGE_EXAMPLES_DIR) return resolve(process.env.FORGE_EXAMPLES_DIR);
     const here = dirname(fileURLToPath(import.meta.url));
-    for (const c of [join(here, '..', 'examples'), join(here, '..', '..', 'rpforge', 'examples')])
-        if (existsSync(join(c, 'index.json'))) return c;
+    // rpf-core's own examples/ (source runs) or the copy next to a bundle (rpf's dist/../examples): the same path.
+    const c = join(here, '..', 'examples');
+    if (existsSync(join(c, 'index.json'))) return c;
     return '';
 }
 
