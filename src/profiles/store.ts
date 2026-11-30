@@ -27,9 +27,31 @@ export const STORE_FORMAT = 1;
 export const KEYRING_SERVICE = 'rpforge';
 export const KEYRING_ACCOUNT = 'credentials-key';
 
-/** ~/.rpforge (RPFORGE_HOME overrides). */
-export function rpforgeHome(): string {
-    return process.env.RPFORGE_HOME || join(homedir(), '.rpforge');
+/** The official rpf home's folder name (in the user's home folder). */
+export const RPFORGE_HOME_DIR = '.rpforge';
+/** The dev identity's rpf home folder name: workspace builds and dev runs keep their data apart from the official one. */
+export const RPFORGE_DEV_HOME_DIR = '.rpforge-dev';
+
+/**
+ * Which identity this rpf runs as. `RPFORGE_IDENTITY=dev` (set by the TurboForge workspace's `pnpm rpf-dev` and the
+ * desktop app's dev builds) marks a build from the workspace source: it gets its own home and never updates itself
+ * from npm. Anything else is the official identity.
+ * @param env the environment (default: this process's)
+ * @returns 'dev' or 'release'
+ */
+export function rpforgeIdentity(env: NodeJS.ProcessEnv = process.env): 'dev' | 'release' {
+    return (env.RPFORGE_IDENTITY || '').trim().toLowerCase() === 'dev' ? 'dev' : 'release';
+}
+
+/**
+ * The rpf home: RPFORGE_HOME when set, else ~/.rpforge, or ~/.rpforge-dev for the dev identity (rpforgeIdentity).
+ * @param env the environment (default: this process's)
+ * @param home the user's home folder (default: os.homedir())
+ * @returns the folder holding profiles, credentials, the Forge lock, chats and caches
+ */
+export function rpforgeHome(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+    if (env.RPFORGE_HOME) return env.RPFORGE_HOME;
+    return join(home, rpforgeIdentity(env) === 'dev' ? RPFORGE_DEV_HOME_DIR : RPFORGE_HOME_DIR);
 }
 
 export function storeError(message: string): ForgeError {

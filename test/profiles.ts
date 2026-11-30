@@ -22,6 +22,8 @@ import {
     profileTokenKey,
     readProfiles,
     resolveConfig,
+    rpforgeHome,
+    rpforgeIdentity,
     writeProfiles,
     type KeyProvider,
     type ProfilesFile,
@@ -248,6 +250,23 @@ try {
         'normalizeInstance',
         normalizeInstance('dev1') === 'https://dev1.service-now.com' &&
             normalizeInstance('https://x.y/') === 'https://x.y'
+    );
+
+    /* ---------------- the rpf home and the dev identity ---------------- */
+    const user = join(TMP, 'user');
+    ok('home: ~/.rpforge by default', rpforgeHome({}, user) === join(user, '.rpforge'));
+    ok(
+        'home: RPFORGE_IDENTITY=dev uses ~/.rpforge-dev',
+        rpforgeHome({ RPFORGE_IDENTITY: 'dev' }, user) === join(user, '.rpforge-dev') &&
+            rpforgeIdentity({ RPFORGE_IDENTITY: ' Dev ' }) === 'dev'
+    );
+    ok(
+        'home: RPFORGE_HOME beats the identity',
+        rpforgeHome({ RPFORGE_IDENTITY: 'dev', RPFORGE_HOME: join(TMP, 'x') }, user) === join(TMP, 'x')
+    );
+    ok(
+        'home: any other identity value is the official one',
+        rpforgeIdentity({ RPFORGE_IDENTITY: 'release' }) === 'release' && rpforgeIdentity({}) === 'release'
     );
 } finally {
     rmSync(TMP, { recursive: true, force: true });

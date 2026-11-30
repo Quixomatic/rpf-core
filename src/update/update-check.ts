@@ -9,6 +9,7 @@ import {
     writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { rpforgeIdentity } from '#src/profiles/store.ts';
 
 /**
  * The CLI's update check (.plans/rpf-dev-and-forge.md §11): a cached, once-a-day look at the npm registry's
@@ -139,11 +140,13 @@ export interface SilenceInput {
 /**
  * Why the update notice must stay silent, or '' when it may show. CI, non-TTY stderr, --json, --quiet and the MCP
  * protocol mode are silent; RPF_NO_UPDATE_CHECK=1, NO_UPDATE_NOTIFIER (the common convention) or the config's
- * `updateCheck: false` turn the check off entirely.
+ * `updateCheck: false` turn the check off entirely, and so does the dev identity (RPFORGE_IDENTITY=dev: a workspace
+ * build, updated from source, never from npm).
  */
 export function silenceReason(i: SilenceInput): string {
     const on = (v: string | undefined) => !!v && v !== '0' && v.toLowerCase() !== 'false';
     if (i.protocol) return 'protocol';
+    if (rpforgeIdentity(i.env) === 'dev') return 'dev';
     if (on(i.env.RPF_NO_UPDATE_CHECK) || on(i.env.NO_UPDATE_NOTIFIER)) return 'env';
     if (i.configEnabled === false) return 'config';
     if (on(i.env.CI)) return 'ci';

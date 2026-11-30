@@ -52,7 +52,7 @@ for (const e of listExamples()) console.log(e.id, e.title);
 | Area | Where | What |
 |---|---|---|
 | Settings and sign-in | `config.ts`, `auth.ts`, `login.ts`, `transport.ts` | `RP_*` / `FORGE_*` settings into one `Config`; eight sign-in kinds (`basic`, `oauth-password`, `oauth-client`, `oauth-code` with PKCE, `bearer`, `apikey`, `mtls`, `session`); token cache and refresh |
-| Profiles and credentials | `profiles/` | Named profiles in `~/.rpforge/config.json` (`RPFORGE_HOME` moves the folder). Secrets and OAuth tokens live in one AES-256-GCM file, `credentials.enc`, whose key sits in the OS keyring. Without a keyring (CI, containers), `RPFORGE_KEY_SOURCE=env` takes the key from `RPFORGE_ENCRYPTION_KEY` (base64, 32 bytes) |
+| Profiles and credentials | `profiles/` | Named profiles in `~/.rpforge/config.json` (`RPFORGE_HOME` moves the folder; `RPFORGE_IDENTITY=dev`, set by workspace dev runs, makes the default `~/.rpforge-dev`). Secrets and OAuth tokens live in one AES-256-GCM file, `credentials.enc`, whose key sits in the OS keyring. Without a keyring (CI, containers), `RPFORGE_KEY_SOURCE=env` takes the key from `RPFORGE_ENCRYPTION_KEY` (base64, 32 bytes) |
 | Forge API client | `client.ts`, `compat.ts`, `errors.ts` | `ForgeClient`: authenticated requests with one retry after a 401, Table API reads, GraphQL queries; the Forge API level check |
 | Discovery | `discover/`, `orient.ts`, `reuse.ts` | Catalog search, data lookups (tables, fields, validated encoded queries, counts), patterns, instance features; the orientation document; the reuse report |
 | Local workspaces | `workspace/` | Pull, three-way status, diff, resolve, check, push (dry run, then the push of exactly that plan), rename, seed |
