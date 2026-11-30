@@ -1,7 +1,7 @@
 /**
  * forge-core's theme color code against the React Portal host's own copy (utilities:color): the same tokens for
- * 20 brand colors in both tints and contrast levels, the same CSS import and the same contrast checks. Skipped
- * (exit 0) when the host's source isn't next to this package, e.g. outside the React Portal repository.
+ * 20 brand colors in both tints and contrast levels, the same CSS import and the same contrast checks. The host's file
+ * is test/fixtures/host-color.js (a synced copy); skipped (exit 0) when it's missing.
  *
  *   bun run test/color.ts
  */
@@ -10,7 +10,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { contrastSummary, layTokens, tokensFromColor, tokensFromCss } from '#src/color/theme.ts';
 
-const HOST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'portal-host', 'src', 'runtime', 'color.js');
+// The host's copy, synced from React Portal (TurboForge scripts/sync.mjs).
+const HOST = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'host-color.js');
 let failures = 0;
 function ok(label: string, cond: unknown, detail?: unknown): void {
     if (!cond) failures++;

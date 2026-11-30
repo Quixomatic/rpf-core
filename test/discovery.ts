@@ -13,9 +13,9 @@
  *
  *   bun run test/discovery.ts
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     extractPitfalls,
     parsePatternFrontmatter,
@@ -36,9 +36,12 @@ import {
 import { capRows, cutStrings, graphqlRefusal, MAX_BYTES, shapeOnly, shrinkJson } from '#src/discover/data.ts';
 import { stem, tokens } from '#src/discover/instance.ts';
 
-const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-// The repository's own script (test-only import: never bundled into rpf).
-const lib: any = await import(join(REPO, 'scripts', 'docs-patterns', 'patterns-lib.mjs'));
+// The React Portal app checkout (private; RP_APP_DIR, or a react-portal folder next to this repo in the TurboForge
+// workspace). Its docs-patterns script is the parity reference; without it those checks are skipped.
+const REPO = process.env.RP_APP_DIR || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'react-portal');
+const LIB = join(REPO, 'scripts', 'docs-patterns', 'patterns-lib.mjs');
+// Test-only import: never bundled into rpf.
+const lib: any = existsSync(LIB) ? await import(pathToFileURL(LIB).href) : null;
 
 let failures = 0;
 /**
@@ -149,45 +152,49 @@ related: [record-page, my-items]
 
 **How to adapt:** place \`app/list-view\` on the page.
 `;
-const pages: Record<string, string> = { ...FIXTURES };
-for (const f of lib.patternFiles(join(REPO, 'docs', 'patterns'))) pages['docs/' + f.rel] = readFileSync(f.file, 'utf8');
-for (const [name, text] of Object.entries(pages)) {
-    const a = parsePatternFrontmatter(text);
-    const b = lib.parsePatternFrontmatter(text);
-    ok(`parser parity with patterns-lib.mjs: ${name}`, JSON.stringify(a) === JSON.stringify(b), [a.data, b.data]);
-}
-// Every real page: its seeded form (the fence) parses to the same pattern as its source.
-for (const [name, text] of Object.entries(pages)) {
-    if (!name.startsWith('docs/')) continue;
-    const src = patternFromFile(text, name);
-    if (!src) continue;
-    const doc = patternFromDoc(lib.renderPatternBody(text), 'pat/' + src.id);
+// The list page as the instance serves it (seeded through patterns-lib); without the app, parsed from its source.
+const fromDoc = lib
+    ? patternFromDoc(lib.renderPatternBody(listPage), 'pat/list-page')
+    : patternFromFile(listPage, 'patterns/list-page.md');
+if (lib) {
+    const pages: Record<string, string> = { ...FIXTURES };
+    for (const f of lib.patternFiles(join(REPO, 'docs', 'patterns'))) pages['docs/' + f.rel] = readFileSync(f.file, 'utf8');
+    for (const [name, text] of Object.entries(pages)) {
+        const a = parsePatternFrontmatter(text);
+        const b = lib.parsePatternFrontmatter(text);
+        ok(`parser parity with patterns-lib.mjs: ${name}`, JSON.stringify(a) === JSON.stringify(b), [a.data, b.data]);
+    }
+    // Every real page: its seeded form (the fence) parses to the same pattern as its source.
+    for (const [name, text] of Object.entries(pages)) {
+        if (!name.startsWith('docs/')) continue;
+        const src = patternFromFile(text, name);
+        if (!src) continue;
+        const doc = patternFromDoc(lib.renderPatternBody(text), 'pat/' + src.id);
+        ok(
+            `seeded round trip: ${name}`,
+            !!doc && JSON.stringify({ ...doc, source: '', path: '' }) === JSON.stringify({ ...src, source: '', path: '' }),
+            [doc, src]
+        );
+    }
+    const fromFile = patternFromFile(listPage, 'patterns/list-page.md');
     ok(
-        `seeded round trip: ${name}`,
-        !!doc && JSON.stringify({ ...doc, source: '', path: '' }) === JSON.stringify({ ...src, source: '', path: '' }),
-        [doc, src]
+        'a seeded page (the ```yaml pattern fence) parses to the same pattern as its source',
+        !!fromDoc &&
+            !!fromFile &&
+            JSON.stringify({ ...fromDoc, source: '', path: '' }) === JSON.stringify({ ...fromFile, source: '', path: '' }),
+        [fromDoc, fromFile]
     );
-}
-const seeded = lib.renderPatternBody(listPage);
-const fromDoc = patternFromDoc(seeded, 'pat/list-page');
-const fromFile = patternFromFile(listPage, 'patterns/list-page.md');
-ok(
-    'a seeded page (the ```yaml pattern fence) parses to the same pattern as its source',
-    !!fromDoc &&
-        !!fromFile &&
-        JSON.stringify({ ...fromDoc, source: '', path: '' }) === JSON.stringify({ ...fromFile, source: '', path: '' }),
-    [fromDoc, fromFile]
-);
-ok(
-    'list-page: id, intents, primitives, examples, pitfalls',
-    fromDoc?.id === 'list-page' &&
-        fromDoc.intents.includes('my cases') &&
-        fromDoc.primitives.includes('app/list-view') &&
-        fromDoc.examples.length === 2 &&
-        fromDoc.pitfalls.length === 2 &&
-        /dropped silently/.test(fromDoc.pitfalls[0]!),
-    fromDoc
-);
+    ok(
+        'list-page: id, intents, primitives, examples, pitfalls',
+        fromDoc?.id === 'list-page' &&
+            fromDoc.intents.includes('my cases') &&
+            fromDoc.primitives.includes('app/list-view') &&
+            fromDoc.examples.length === 2 &&
+            fromDoc.pitfalls.length === 2 &&
+            /dropped silently/.test(fromDoc.pitfalls[0]!),
+        fromDoc
+    );
+} else console.log('skip  docs-patterns parity (no React Portal checkout: set RP_APP_DIR)');
 ok('an index page (no fence) is not a pattern', patternFromDoc('# Patterns\n\nSee the list.', 'pat/index') === null);
 
 /* ---------------- pitfalls ---------------- */

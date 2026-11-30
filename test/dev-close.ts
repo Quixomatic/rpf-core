@@ -15,7 +15,7 @@
 import { createServer, request, Agent, type Server } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { buildConfig } from '#src/config.ts';
@@ -40,7 +40,12 @@ function ok(label: string, cond: unknown, detail?: unknown): void {
 const CLOSE_DEADLINE_MS = 3000;
 
 const here = dirname(fileURLToPath(import.meta.url));
-const assetsDir = resolve(here, '..', '..', 'rpforge', 'assets', 'dev-host');
+// The dev host's build isn't needed to measure close(): an assets folder with the two kit sheets the portal sheet
+// imports, empty.
+const assetsDir = mkdtempSync(join(tmpdir(), 'rpf-dev-close-'));
+mkdirSync(join(assetsDir, 'css'));
+writeFileSync(join(assetsDir, 'css', 'tw-animate.css'), '');
+writeFileSync(join(assetsDir, 'css', 'shadcn-tailwind.css'), '');
 
 // A fake instance: a REST answer with a session cookie, a portal page with a g_ck, and an /amb that never answers.
 let ambSeen = 0;
