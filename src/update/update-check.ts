@@ -8,7 +8,7 @@ import {
     unlinkSync,
     writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 /**
  * The CLI's update check (.plans/rpf-dev-and-forge.md §11): a cached, once-a-day look at the npm registry's
@@ -232,7 +232,8 @@ export function installCommand(
  * @param userAgent npm_config_user_agent, when a package manager started us
  */
 export function detectInstaller(entry: string, userAgent?: string): Installer {
-    const p = (entry || '').split(sep).join('/').toLowerCase();
+    // Both separators: an entry path can come from either OS (and the tests check Windows paths everywhere).
+    const p = (entry || '').replace(/\\/g, '/').toLowerCase();
     if (p.includes('/.bun/install/global/')) return 'bun';
     if (p.includes('/pnpm/global/') || p.includes('/.pnpm/') || p.includes('/pnpm-global/')) return 'pnpm';
     if (p.includes('/yarn/global/') || p.includes('/yarn/data/global/') || p.includes('/.yarn/')) return 'yarn';
