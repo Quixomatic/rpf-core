@@ -1,5 +1,5 @@
-import type { ForgeClient } from '../client.ts';
-import { ForgeError } from '../errors.ts';
+import type { ForgeClient } from '#src/client.ts';
+import { ForgeError } from '#src/errors.ts';
 
 /**
  * Table schema through the platform Table API as the signed-in user, for rpf's own query checks (data_query,

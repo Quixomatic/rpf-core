@@ -25,16 +25,16 @@ import {
     rankPatterns,
     recipesText,
     type Pattern,
-} from '../src/discover/patterns.ts';
+} from '#src/discover/patterns.ts';
 import {
     catalogSummaryText,
     fallbackCatalog,
     normalizeCatalog,
     searchCatalog,
     useOf,
-} from '../src/discover/catalog.ts';
-import { capRows, cutStrings, graphqlRefusal, MAX_BYTES, shapeOnly, shrinkJson } from '../src/discover/data.ts';
-import { stem, tokens } from '../src/discover/instance.ts';
+} from '#src/discover/catalog.ts';
+import { capRows, cutStrings, graphqlRefusal, MAX_BYTES, shapeOnly, shrinkJson } from '#src/discover/data.ts';
+import { stem, tokens } from '#src/discover/instance.ts';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 // The repository's own script (test-only import: never bundled into rpf).

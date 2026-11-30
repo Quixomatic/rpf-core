@@ -29,10 +29,10 @@ import {
     queryKey,
     type QueryCheck,
     withPlanMarker,
-} from '../src/plans.ts';
-import { checkPlanFile, referenceIds } from '../src/plans-check.ts';
-import { createdComponents, outOfPlanComponents, outOfPlanText, planProgress } from '../src/plans-components.ts';
-import { listFiles } from '../src/workspace/layout.ts';
+} from '#src/plans.ts';
+import { checkPlanFile, referenceIds } from '#src/plans-check.ts';
+import { createdComponents, outOfPlanComponents, outOfPlanText, planProgress } from '#src/plans-components.ts';
+import { listFiles } from '#src/workspace/layout.ts';
 
 let failed = 0;
 /** Prints one check. */

@@ -1,6 +1,6 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 import { canonicalJson, sha256 } from './normalize.ts';
 import { fetchImage, fetchSnapshot, type Snapshot } from './snapshot.ts';
 import { serialize } from './serialize.ts';

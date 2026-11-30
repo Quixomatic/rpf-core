@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { FORGE_DIR } from '../workspace/layout.ts';
+import { FORGE_DIR } from '#src/workspace/layout.ts';
 
 /**
  * The evidence store of the visual comparison (.plans/forge-portal-builder.md §9.4): every ref_compare result and every

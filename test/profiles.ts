@@ -25,9 +25,9 @@ import {
     writeProfiles,
     type KeyProvider,
     type ProfilesFile,
-} from '../src/index.ts';
-import { configProblem } from '../src/config.ts';
-import { loadToken, saveToken, tokenKey } from '../src/auth.ts';
+} from '#src/index.ts';
+import { configProblem } from '#src/config.ts';
+import { loadToken, saveToken, tokenKey } from '#src/auth.ts';
 
 let failures = 0;
 function ok(label: string, cond: unknown, detail?: unknown): void {

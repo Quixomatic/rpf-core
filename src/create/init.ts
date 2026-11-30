@@ -1,5 +1,5 @@
-import { REACT_PORTAL_STYLE } from '../workspace/layout.ts';
-import type { ThemeTokens } from '../color/theme.ts';
+import { REACT_PORTAL_STYLE } from '#src/workspace/layout.ts';
+import type { ThemeTokens } from '#src/color/theme.ts';
 import { COMPONENT_KEY_RE, COMPONENT_NAMESPACE_RE } from './component-id.ts';
 
 /**

@@ -1,4 +1,4 @@
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 import type { Analysis } from './status.ts';
 
 /**

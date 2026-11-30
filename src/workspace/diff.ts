@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 import { diffData } from './compare.ts';
 import { FORGE_DIR } from './layout.ts';
 import { analyze, isBinary, type Analysis, type Entry, type SnapshotSource } from './status.ts';

@@ -1,6 +1,6 @@
-import type { Config } from '../config.ts';
-import type { AuthProvider } from '../auth.ts';
-import { forgeFetch } from '../transport.ts';
+import type { Config } from '#src/config.ts';
+import type { AuthProvider } from '#src/auth.ts';
+import { forgeFetch } from '#src/transport.ts';
 
 /**
  * The browsing session `rpf dev` holds on the user's behalf (.plans/rpf-dev-and-forge.md §6.2). The browser never

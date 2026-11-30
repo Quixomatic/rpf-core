@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 import { ensureForgeDir, formatFile, roots } from './layout.ts';
 import { analyze, report, recordOfPath, type Analysis } from './status.ts';
 import { checkComponents, dryRunPush } from './push.ts';
@@ -15,8 +15,8 @@ import {
     PLANS_DIR,
     refusalErrors,
     type MissingReference,
-} from '../plans.ts';
-import { outOfPlanComponents, outOfPlanText } from '../plans-components.ts';
+} from '#src/plans.ts';
+import { outOfPlanComponents, outOfPlanText } from '#src/plans-components.ts';
 
 /**
  * workspace_check (.plans/forge-local-workspace.md §5): everything a push would run into, in one report, with

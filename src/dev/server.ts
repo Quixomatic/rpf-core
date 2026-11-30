@@ -22,12 +22,12 @@ import {
 } from 'node:fs';
 import { dirname, extname, join, normalize, relative, sep } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import type { Config } from '../config.ts';
-import type { ForgeClient } from '../client.ts';
-import { readManifest, instanceKey } from '../workspace/manifest.ts';
-import { ensureForgeDir } from '../workspace/layout.ts';
-import { saveAnnotation } from '../annotations/store.ts';
-import type { DevBoot, DevComponent, DevEvent, DevProblem, DevUser } from '../../../dev-host/src/protocol.ts';
+import type { Config } from '#src/config.ts';
+import type { ForgeClient } from '#src/client.ts';
+import { readManifest, instanceKey } from '#src/workspace/manifest.ts';
+import { ensureForgeDir } from '#src/workspace/layout.ts';
+import { saveAnnotation } from '#src/annotations/store.ts';
+import type { DevBoot, DevComponent, DevEvent, DevProblem, DevUser } from '#src/dev/protocol.ts';
 import { compileComponent, type CompileResult } from './compile.ts';
 import { Library } from './library.ts';
 import { mintSession, type DevSession } from './session.ts';
@@ -41,7 +41,7 @@ import {
     type Structure,
     type WorkspaceComponent,
 } from './structure.ts';
-import { forgeFetch } from '../transport.ts';
+import { forgeFetch } from '#src/transport.ts';
 import { Staging, type StageError } from './staging.ts';
 import { WireIds, wireId } from './wire-ids.ts';
 

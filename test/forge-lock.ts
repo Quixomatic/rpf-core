@@ -19,9 +19,9 @@ import {
     readForgeLock,
     removeForgeLock,
     type ForgeLock,
-} from '../src/forge-lock.ts';
-import { assertWritable, fileFormat, FormatTooNewError, FORMAT_TOO_NEW } from '../src/format.ts';
-import { CredentialStore, EnvKeyProvider, readProfiles, writeProfiles } from '../src/index.ts';
+} from '#src/forge-lock.ts';
+import { assertWritable, fileFormat, FormatTooNewError, FORMAT_TOO_NEW } from '#src/format.ts';
+import { CredentialStore, EnvKeyProvider, readProfiles, writeProfiles } from '#src/index.ts';
 
 let failures = 0;
 /** One assertion line. */

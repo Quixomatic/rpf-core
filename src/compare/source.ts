@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { extname, join, relative, sep } from 'node:path';
-import { FORGE_DIR } from '../workspace/layout.ts';
-import { RefError, getRef, refsDir, type RefEntry } from '../refs/refs.ts';
+import { FORGE_DIR } from '#src/workspace/layout.ts';
+import { RefError, getRef, refsDir, type RefEntry } from '#src/refs/refs.ts';
 import { colorHex, firstColor, lengths } from './values.ts';
 
 /**

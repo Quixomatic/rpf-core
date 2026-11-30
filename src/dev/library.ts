@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative } from 'node:path';
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 
 /**
  * Library components for `rpf dev` (.plans/rpf-dev-and-forge.md §5): components a workspace uses but doesn't hold

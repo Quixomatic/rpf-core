@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultNamespaceFor, keyProblem, namespaceProblem, namespaceRefusal } from './component-id.ts';
-import { formatFile } from '../workspace/layout.ts';
-import { isComponentManifest, readManifest, writeManifest } from '../workspace/manifest.ts';
-import { exampleCompat, exampleComponentFiles, examplesDir, findExample, renameExampleRefs } from '../examples.ts';
+import { formatFile } from '#src/workspace/layout.ts';
+import { isComponentManifest, readManifest, writeManifest } from '#src/workspace/manifest.ts';
+import { exampleCompat, exampleComponentFiles, examplesDir, findExample, renameExampleRefs } from '#src/examples.ts';
 import { KINDS, pascalFromKey, scaffold, titleFromKey, type Kind } from './templates.ts';
 
 /**

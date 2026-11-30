@@ -9,8 +9,8 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { blank, decodePng, encodePng, fill, type Rgba } from '../src/compare/image.ts';
-import { pixelDiff } from '../src/compare/pixels.ts';
+import { blank, decodePng, encodePng, fill, type Rgba } from '#src/compare/image.ts';
+import { pixelDiff } from '#src/compare/pixels.ts';
 import {
     imageSize,
     MODEL_IMAGE_MAX_WIDTH,
@@ -20,8 +20,8 @@ import {
     modelImageSize,
     pageImageEncoder,
     type ImageEncoder,
-} from '../src/compare/model-image.ts';
-import { DevPage, findBrowser, imageEncoderPage, openBrowser } from '../src/dev/agent.ts';
+} from '#src/compare/model-image.ts';
+import { DevPage, findBrowser, imageEncoderPage, openBrowser } from '#src/dev/agent.ts';
 
 let failed = 0;
 /** Prints one check. */

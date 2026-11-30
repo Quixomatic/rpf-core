@@ -2,8 +2,8 @@ import { isComponentManifest } from './manifest.ts';
 import { trackedComponents } from './tracked.ts';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ForgeClient } from '../client.ts';
-import { ForgeError } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
+import { ForgeError } from '#src/client.ts';
 import { canonicalJson, normalizeFields, sha256 } from './normalize.ts';
 import { fetchImage, type SnapRecord } from './snapshot.ts';
 import { ensureForgeDir, listFiles, LOCAL_ONLY, writeBytes, writeText } from './layout.ts';
@@ -22,7 +22,7 @@ import { applyOps, type Op } from './resolve.ts';
 import { diffData } from './compare.ts';
 import { unifiedDiff } from './diff.ts';
 import { ownFields, type Unit } from './units.ts';
-import { RECORD_IMPORT_STATEMENT_SOURCE } from '../create/component-id.ts';
+import { RECORD_IMPORT_STATEMENT_SOURCE } from '#src/create/component-id.ts';
 import {
     componentRecord,
     CONTENT_TYPES,

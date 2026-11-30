@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 import {
     DISCOVERY_TTL_MS,
     cacheFile,

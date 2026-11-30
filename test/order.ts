@@ -5,10 +5,10 @@
  *
  *   bun run test/order.ts
  */
-import { instanceOrder } from '../src/workspace/serialize.ts';
-import { applyInstanceAudience, instanceMenuIds } from '../src/dev/structure.ts';
-import type { SnapRecord } from '../src/workspace/snapshot.ts';
-import type { DevMenuItem } from '../../dev-host/src/protocol.ts';
+import { instanceOrder } from '#src/workspace/serialize.ts';
+import { applyInstanceAudience, instanceMenuIds } from '#src/dev/structure.ts';
+import type { SnapRecord } from '#src/workspace/snapshot.ts';
+import type { DevMenuItem } from '#src/dev/protocol.ts';
 
 let failures = 0;
 

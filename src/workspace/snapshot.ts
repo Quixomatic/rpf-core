@@ -1,4 +1,4 @@
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 import type { TableSchema } from './normalize.ts';
 
 /** Shapes of GET /workspace/snapshot (src/server/forge/workspace.ts). */

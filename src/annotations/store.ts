@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FORGE_DIR } from '../workspace/layout.ts';
+import { FORGE_DIR } from '#src/workspace/layout.ts';
 import { ANNOTATION_ID, normalizeAnnotation, type Annotation } from './annotation.ts';
 
 /**

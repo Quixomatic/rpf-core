@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { ForgeClient } from '../client.ts';
-import { rpforgeHome } from '../profiles/store.ts';
-import { FORGE_DIR } from '../workspace/layout.ts';
+import type { ForgeClient } from '#src/client.ts';
+import { rpforgeHome } from '#src/profiles/store.ts';
+import { FORGE_DIR } from '#src/workspace/layout.ts';
 
 /**
  * What the discovery tools need to know about the instance (.plans/forge-portal-builder.md §2.4, §5.3): its

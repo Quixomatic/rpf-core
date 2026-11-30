@@ -5,7 +5,7 @@ import { readManifest, writeManifest, type InstanceState, type Rename } from './
 import type { Snapshot } from './snapshot.ts';
 import { componentDir, workspaceDir } from './status.ts';
 import { decompose, headerOf, writePortal, type Unit } from './units.ts';
-import { COMPONENT_ID_RE } from '../create/component-id.ts';
+import { COMPONENT_ID_RE } from '#src/create/component-id.ts';
 
 /**
  * workspace_rename (.plans/forge-local-workspace.md §4.4). Identity in a workspace is the natural key, so a

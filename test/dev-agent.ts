@@ -14,9 +14,9 @@ import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BLOCKED_PREFIX, DevPage, findBrowser, openBrowser } from '../src/dev/agent.ts';
-import { devRouteUrl, paramName, siteUrl, stageUrl } from '../src/dev/stage-protocol.ts';
-import { INSTANCE_ID, WireIds, wireId } from '../src/dev/wire-ids.ts';
+import { BLOCKED_PREFIX, DevPage, findBrowser, openBrowser } from '#src/dev/agent.ts';
+import { devRouteUrl, paramName, siteUrl, stageUrl } from '#src/dev/stage-protocol.ts';
+import { INSTANCE_ID, WireIds, wireId } from '#src/dev/wire-ids.ts';
 
 let failures = 0;
 

@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ForgeClient } from '../client.ts';
-import { openBrowser, type AgentBrowser } from '../dev/agent.ts';
-import { mintSession } from '../dev/session.ts';
-import { FORGE_DIR } from '../workspace/layout.ts';
+import type { ForgeClient } from '#src/client.ts';
+import { openBrowser, type AgentBrowser } from '#src/dev/agent.ts';
+import { mintSession } from '#src/dev/session.ts';
+import { FORGE_DIR } from '#src/workspace/layout.ts';
 import {
     DEFAULT_LICENSE,
     RefError,

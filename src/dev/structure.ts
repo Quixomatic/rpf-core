@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { importPortal } from '../workspace/layout.ts';
-import { decompose } from '../workspace/units.ts';
+import { importPortal } from '#src/workspace/layout.ts';
+import { decompose } from '#src/workspace/units.ts';
 import type {
     DevCellRenderer,
     DevDefaultPanel,
@@ -10,7 +10,7 @@ import type {
     DevPanel,
     DevPlacement,
     DevVariant,
-} from '../../../dev-host/src/protocol.ts';
+} from '#src/dev/protocol.ts';
 
 /**
  * portal.mjs → the dev host's structure (.plans/rpf-dev-and-forge.md §7.2). Pure data mapping from the workspace's

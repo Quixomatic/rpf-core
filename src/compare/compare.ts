@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
-import { importPortal } from '../workspace/layout.ts';
-import { agentPage, type BrowserOptions, type DevPage } from '../dev/agent.ts';
-import { MAX_SHOT_HEIGHT } from '../refs/capture.ts';
+import { importPortal } from '#src/workspace/layout.ts';
+import { agentPage, type BrowserOptions, type DevPage } from '#src/dev/agent.ts';
+import { MAX_SHOT_HEIGHT } from '#src/refs/capture.ts';
 import {
     RefError,
     getRef,
@@ -11,7 +11,7 @@ import {
     resolveInRef,
     type RefEntry,
     type RefLicense,
-} from '../refs/refs.ts';
+} from '#src/refs/refs.ts';
 import { crop, decodePng, encodePng, isPng, type Box, type Rgba } from './image.ts';
 import { fitWidth, pixelDiff, type ChangedBox } from './pixels.ts';
 import { composite } from './composite.ts';

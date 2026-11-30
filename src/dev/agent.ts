@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { FORGE_DIR } from '../workspace/layout.ts';
+import { FORGE_DIR } from '#src/workspace/layout.ts';
 import { devRouteUrl } from './stage-protocol.ts';
 
 /**

@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { contrastSummary, layTokens, tokensFromColor, tokensFromCss } from '../src/color/theme.ts';
+import { contrastSummary, layTokens, tokensFromColor, tokensFromCss } from '#src/color/theme.ts';
 
 const HOST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'portal-host', 'src', 'runtime', 'color.js');
 let failures = 0;
@@ -70,7 +70,7 @@ if (!existsSync(HOST)) {
     console.log('SKIP  host parity (no packages/portal-host next to this package)');
 } else {
     const host: any = await import(pathToFileURL(HOST).href);
-    const core: any = await import('../src/color/color.ts');
+    const core: any = await import('#src/color/color.ts');
     let same = 0;
     for (const seed of SEEDS)
         for (const tint of ['neutral', 'tinted'])

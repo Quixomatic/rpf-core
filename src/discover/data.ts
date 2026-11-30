@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ForgeClient } from '../client.ts';
-import { ForgeError } from '../errors.ts';
-import { readManifest } from '../workspace/manifest.ts';
+import type { ForgeClient } from '#src/client.ts';
+import { ForgeError } from '#src/errors.ts';
+import { readManifest } from '#src/workspace/manifest.ts';
 import { loadCatalog, useOf } from './catalog.ts';
 import { getPattern, type PatternExample } from './patterns.ts';
 import { cut, fallbackNote, hasFeature, instanceInfo } from './instance.ts';

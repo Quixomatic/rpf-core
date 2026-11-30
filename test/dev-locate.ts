@@ -8,7 +8,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DevPage, findBrowser, openBrowser } from '../src/dev/agent.ts';
+import { DevPage, findBrowser, openBrowser } from '#src/dev/agent.ts';
 
 let failures = 0;
 

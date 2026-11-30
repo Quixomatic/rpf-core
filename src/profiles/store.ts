@@ -3,9 +3,9 @@ import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { ForgeError } from '../errors.ts';
-import { assertWritable } from '../format.ts';
-import type { StoredToken, TokenStore } from '../auth.ts';
+import { ForgeError } from '#src/errors.ts';
+import { assertWritable } from '#src/format.ts';
+import type { StoredToken, TokenStore } from '#src/auth.ts';
 
 /**
  * rpforge's credential store (.plans/rp-cli.md §3.2): secrets (passwords, client secrets, API keys, bearer tokens,

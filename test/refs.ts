@@ -31,7 +31,7 @@ import {
     removeRef,
     updateRef,
     viewRef,
-} from '../src/refs/refs.ts';
+} from '#src/refs/refs.ts';
 import {
     captureReference,
     captureTargets,
@@ -40,10 +40,10 @@ import {
     notFoundReason,
     stripScripts,
     captureProfileDir,
-} from '../src/refs/capture.ts';
-import { agentProfileDir, findBrowser } from '../src/dev/agent.ts';
-import { listFiles } from '../src/workspace/layout.ts';
-import { referenceIds } from '../src/plans-check.ts';
+} from '#src/refs/capture.ts';
+import { agentProfileDir, findBrowser } from '#src/dev/agent.ts';
+import { listFiles } from '#src/workspace/layout.ts';
+import { referenceIds } from '#src/plans-check.ts';
 
 let failed = 0;
 /** Prints one check. */

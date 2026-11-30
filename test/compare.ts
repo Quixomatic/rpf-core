@@ -11,11 +11,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { blank, decodePng, encodePng, fill, type Rgba } from '../src/compare/image.ts';
-import { DEFAULT_THRESHOLD, fitWidth, pixelDiff } from '../src/compare/pixels.ts';
-import { COMPOSITE_MAX, composite } from '../src/compare/composite.ts';
-import { styleDiff, type StylesSnapshot } from '../src/compare/styles.ts';
-import { sameValue } from '../src/compare/values.ts';
+import { blank, decodePng, encodePng, fill, type Rgba } from '#src/compare/image.ts';
+import { DEFAULT_THRESHOLD, fitWidth, pixelDiff } from '#src/compare/pixels.ts';
+import { COMPOSITE_MAX, composite } from '#src/compare/composite.ts';
+import { styleDiff, type StylesSnapshot } from '#src/compare/styles.ts';
+import { sameValue } from '#src/compare/values.ts';
 import {
     extractFacts,
     factsCacheFile,
@@ -23,15 +23,15 @@ import {
     selectorLandmark,
     tailwindDecls,
     walkCss,
-} from '../src/compare/source.ts';
-import { mediaApplies, sourceDiff } from '../src/compare/source-diff.ts';
-import { compareReference, keepScreenshot, listEvidence, readEvidence } from '../src/compare/compare.ts';
-import { checkPlanItem } from '../src/plans-parity.ts';
-import { parityGate, parityStatus, parsePlan, progressOnly, recordParityCheck } from '../src/plans.ts';
-import { reuseReport } from '../src/reuse.ts';
-import { linkFolder } from '../src/refs/refs.ts';
-import { captureUrl } from '../src/refs/capture.ts';
-import { DevPage, findBrowser, openBrowser } from '../src/dev/agent.ts';
+} from '#src/compare/source.ts';
+import { mediaApplies, sourceDiff } from '#src/compare/source-diff.ts';
+import { compareReference, keepScreenshot, listEvidence, readEvidence } from '#src/compare/compare.ts';
+import { checkPlanItem } from '#src/plans-parity.ts';
+import { parityGate, parityStatus, parsePlan, progressOnly, recordParityCheck } from '#src/plans.ts';
+import { reuseReport } from '#src/reuse.ts';
+import { linkFolder } from '#src/refs/refs.ts';
+import { captureUrl } from '#src/refs/capture.ts';
+import { DevPage, findBrowser, openBrowser } from '#src/dev/agent.ts';
 
 let failed = 0;
 /** Prints one check. */

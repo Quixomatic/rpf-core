@@ -1,8 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentPage, type BrowserOptions, type DevPage } from '../dev/agent.ts';
-import { crop, decodePng, encodePng } from '../compare/image.ts';
-import { modelImage, pageImageEncoder } from '../compare/model-image.ts';
+import { agentPage, type BrowserOptions, type DevPage } from '#src/dev/agent.ts';
+import { crop, decodePng, encodePng } from '#src/compare/image.ts';
+import { modelImage, pageImageEncoder } from '#src/compare/model-image.ts';
 import { annotationCrop, type Annotation, type AnnotationRect } from './annotation.ts';
 import { annotationFolder, annotationShotPath, readAnnotation } from './store.ts';
 

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { ForgeClient } from '../client.ts';
-import { kitModules } from '../orient.ts';
+import type { ForgeClient } from '#src/client.ts';
+import { kitModules } from '#src/orient.ts';
 import {
     DISCOVERY_TTL_MS,
     cacheFile,

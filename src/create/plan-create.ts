@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 
 /**
  * The create_portal dry run for a new portal (`rpf init`, Forge's new-project wizard, `rpf seed`), including the

@@ -9,7 +9,7 @@ import {
     confirmCreatePlan,
     createsSignature,
     dryRunCreatePortal,
-} from '../src/create/plan-create.ts';
+} from '#src/create/plan-create.ts';
 
 let failed = 0;
 /** Prints one check. */

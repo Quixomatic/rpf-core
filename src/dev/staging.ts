@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ForgeClient } from '../client.ts';
-import { samePrettier } from '../workspace/layout.ts';
-import type { DevProblem } from '../../../dev-host/src/protocol.ts';
+import type { ForgeClient } from '#src/client.ts';
+import { samePrettier } from '#src/workspace/layout.ts';
+import type { DevProblem } from '#src/dev/protocol.ts';
 import type { Library } from './library.ts';
 import type { WorkspaceComponent } from './structure.ts';
 

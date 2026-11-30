@@ -23,11 +23,11 @@ import {
     splitContextEnvelope,
     withAnnotations,
     type Annotation,
-} from '../src/annotations/annotation.ts';
-import { annotationFile, listAnnotations, readAnnotation, saveAnnotation } from '../src/annotations/store.ts';
-import { cropAnnotation } from '../src/annotations/shot.ts';
-import { decodePng } from '../src/compare/image.ts';
-import { DevPage, findBrowser, openBrowser } from '../src/dev/agent.ts';
+} from '#src/annotations/annotation.ts';
+import { annotationFile, listAnnotations, readAnnotation, saveAnnotation } from '#src/annotations/store.ts';
+import { cropAnnotation } from '#src/annotations/shot.ts';
+import { decodePng } from '#src/compare/image.ts';
+import { DevPage, findBrowser, openBrowser } from '#src/dev/agent.ts';
 
 let failures = 0;
 

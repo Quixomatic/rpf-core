@@ -18,10 +18,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { buildConfig } from '../src/config.ts';
-import { ForgeClient } from '../src/client.ts';
-import { startDevServer } from '../src/dev/server.ts';
-import { stopEsbuild } from '../src/dev/compile.ts';
+import { buildConfig } from '#src/config.ts';
+import { ForgeClient } from '#src/client.ts';
+import { startDevServer } from '#src/dev/server.ts';
+import { stopEsbuild } from '#src/dev/compile.ts';
 
 let failures = 0;
 

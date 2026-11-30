@@ -6,7 +6,7 @@ import { decompose, headerOf, writePortal } from './units.ts';
 import { readManifest, writeManifest, type InstanceState, type Manifest } from './manifest.ts';
 import { recordOfPath } from './status.ts';
 import { uidOfKey } from './records.ts';
-import { RECORD_IMPORT_STATEMENT_SOURCE } from '../create/component-id.ts';
+import { RECORD_IMPORT_STATEMENT_SOURCE } from '#src/create/component-id.ts';
 
 /**
  * Seeding an app pack (a workspace folder: portal.mjs, components/, themes/, assets/) onto an instance that doesn't

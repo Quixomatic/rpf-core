@@ -1,5 +1,5 @@
-import { LANDMARKS, STYLE_PROPS, STYLES_SCRIPT } from '../refs/capture.ts';
-import type { DevPage } from '../dev/agent.ts';
+import { LANDMARKS, STYLE_PROPS, STYLES_SCRIPT } from '#src/refs/capture.ts';
+import type { DevPage } from '#src/dev/agent.ts';
 import type { StylesSnapshot } from './styles.ts';
 import type { LiveStructure } from './source-diff.ts';
 

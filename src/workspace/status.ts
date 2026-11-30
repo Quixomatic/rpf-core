@@ -4,7 +4,7 @@ import { trackedComponents } from './tracked.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { ForgeClient } from '../client.ts';
+import type { ForgeClient } from '#src/client.ts';
 import { canonicalComponentMeta, canonicalJson, lf, sha256 } from './normalize.ts';
 import { fetchSnapshot, type Snapshot, type SnapRecord } from './snapshot.ts';
 import { serialize, type ManifestRecord, type Serialized } from './serialize.ts';

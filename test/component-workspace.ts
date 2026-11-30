@@ -9,18 +9,18 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { pull } from '../src/workspace/pull.ts';
-import { analyze, report } from '../src/workspace/status.ts';
-import { dryRunPush } from '../src/workspace/push.ts';
-import { applyOps } from '../src/workspace/resolve.ts';
-import { readManifest, writeManifest, isComponentManifest, type Manifest } from '../src/workspace/manifest.ts';
-import { configureWorkspace } from '../src/workspace/layout.ts';
-import { localComponentIds, trackedComponents } from '../src/workspace/tracked.ts';
-import { decompose } from '../src/workspace/units.ts';
-import { currentComponent, isComponentWorkspace, stageStructure, STAGE_SLUG } from '../src/dev/stage.ts';
-import { cleanStageState, stageUrl, stageWidthPx } from '../src/dev/stage-protocol.ts';
-import { workspaceComponents } from '../src/dev/structure.ts';
-import { stageFields, parseFieldValue, fieldText } from '../../dev-host/src/stage/schema-fields.ts';
+import { pull } from '#src/workspace/pull.ts';
+import { analyze, report } from '#src/workspace/status.ts';
+import { dryRunPush } from '#src/workspace/push.ts';
+import { applyOps } from '#src/workspace/resolve.ts';
+import { readManifest, writeManifest, isComponentManifest, type Manifest } from '#src/workspace/manifest.ts';
+import { configureWorkspace } from '#src/workspace/layout.ts';
+import { localComponentIds, trackedComponents } from '#src/workspace/tracked.ts';
+import { decompose } from '#src/workspace/units.ts';
+import { currentComponent, isComponentWorkspace, stageStructure, STAGE_SLUG } from '#src/dev/stage.ts';
+import { cleanStageState, stageUrl, stageWidthPx } from '#src/dev/stage-protocol.ts';
+import { workspaceComponents } from '#src/dev/structure.ts';
+import { stageFields, parseFieldValue, fieldText } from '#src/dev/schema-fields.ts';
 
 let failures = 0;
 

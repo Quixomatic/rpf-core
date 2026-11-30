@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readManifest } from '../workspace/manifest.ts';
-import { formatFile } from '../workspace/layout.ts';
+import { readManifest } from '#src/workspace/manifest.ts';
+import { formatFile } from '#src/workspace/layout.ts';
 import type { Structure, WorkspaceComponent } from './structure.ts';
-import type { DevPage, DevPlacement } from '../../../dev-host/src/protocol.ts';
+import type { DevPage, DevPlacement } from '#src/dev/protocol.ts';
 import { cleanStageState, emptyStageState, type StageFile, type StageState } from './stage-protocol.ts';
 
 /**

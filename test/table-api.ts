@@ -14,11 +14,11 @@
  *
  *   bun run test/table-api.ts
  */
-import { nextOffsetOf } from '../src/client.ts';
-import { ForgeError } from '../src/errors.ts';
-import { dataQuery, dataTableApi } from '../src/discover/data.ts';
-import { checkableQuery, runPlanQueries, scopeAccessNote } from '../src/plans-check.ts';
-import { checkPlan, parsePlan, PLAN_MARKER, queryKey } from '../src/plans.ts';
+import { nextOffsetOf } from '#src/client.ts';
+import { ForgeError } from '#src/errors.ts';
+import { dataQuery, dataTableApi } from '#src/discover/data.ts';
+import { checkableQuery, runPlanQueries, scopeAccessNote } from '#src/plans-check.ts';
+import { checkPlan, parsePlan, PLAN_MARKER, queryKey } from '#src/plans.ts';
 
 let failures = 0;
 /**

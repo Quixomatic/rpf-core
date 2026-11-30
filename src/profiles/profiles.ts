@@ -1,11 +1,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { AUTH_KINDS, buildConfig, type AuthMode, type Config } from '../config.ts';
-import { ForgeError } from '../errors.ts';
-import { assertWritable } from '../format.ts';
-import { MANIFEST } from '../workspace/layout.ts';
-import { instanceKey } from '../workspace/manifest.ts';
-import { tokenKey, type TokenStore } from '../auth.ts';
+import { AUTH_KINDS, buildConfig, type AuthMode, type Config } from '#src/config.ts';
+import { ForgeError } from '#src/errors.ts';
+import { assertWritable } from '#src/format.ts';
+import { MANIFEST } from '#src/workspace/layout.ts';
+import { instanceKey } from '#src/workspace/manifest.ts';
+import { tokenKey, type TokenStore } from '#src/auth.ts';
 import { CredentialStore, memoryTokenStore, rpforgeHome, type Secrets } from './store.ts';
 
 /**
