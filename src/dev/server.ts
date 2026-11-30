@@ -264,6 +264,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
 
     /* ---------------- Upstream ---------------- */
     const stats = { proxied: 0, proxyMs: [] as number[], compiles: 0, compileMs: [] as number[], errors: 0 };
+    // Aborted by close(): requests still waiting on the instance (AMB's long poll) end with the server.
+    const closing = new AbortController();
 
     /** One request to the instance with the browsing session (or the profile's header). */
     async function upstream(
@@ -283,6 +285,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     body: init.body,
                     redirect: 'manual',
                     duplex: 'half',
+                    signal: closing.signal,
                 } as any,
                 o.config
             );
@@ -1431,10 +1434,33 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         async close() {
             if (watcher) watcher.close();
             rmSync(sessionFile, { force: true });
+            closing.abort();
             for (const c of clients) c.end();
-            await new Promise<void>((r) => server.close(() => r()));
+            await closeServer(server);
         },
     };
+}
+
+/** How long close() lets requests in flight finish before it cuts every connection. */
+export const CLOSE_GRACE_MS = 500;
+
+/**
+ * Stops listening and resolves once the server is closed, without waiting on the browsers: server.close() alone waits
+ * for every open connection, and a preview keeps some open forever (keep-alive sockets in the browser's pool, the
+ * live-reload stream, a long poll), which held the in-app update at "updating". Idle connections close at once,
+ * the rest after CLOSE_GRACE_MS.
+ * @param server the dev server's http server
+ */
+export function closeServer(server: ReturnType<typeof createServer>): Promise<void> {
+    return new Promise<void>((r) => {
+        const cut = setTimeout(() => server.closeAllConnections(), CLOSE_GRACE_MS);
+        cut.unref();
+        server.close(() => {
+            clearTimeout(cut);
+            r();
+        });
+        server.closeIdleConnections();
+    });
 }
 
 /**
