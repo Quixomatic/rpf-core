@@ -1,6 +1,6 @@
 {
     "name": "@quixomatic/rpf-core",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "Shared core of the rpf CLI, its MCP server and Forge: instance profiles and sign-in, the Forge API client, discovery, local workspaces, plans, refs, component templates, guides and examples for React Portal on ServiceNow. TypeScript source, meant to be bundled.",
     "keywords": [
         "servicenow",
@@ -47,7 +47,8 @@
         "test:discovery": "bun run test/discovery.ts && bun run test/table-api.ts && bun run test/plans.ts",
         "test:refs": "bun run test/refs.ts",
         "test:compare": "bun run test/compare.ts",
-        "test:color": "bun run test/color.ts"
+        "test:color": "bun run test/color.ts",
+        "sync:check": "node scripts/sync-check.mjs"
     },
     "dependencies": {
         "@napi-rs/keyring": "2.1.2",
