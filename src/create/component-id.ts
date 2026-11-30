@@ -1,5 +1,5 @@
-// GENERATED from src/server/lib/component-id.ts by scripts/gen-shared.mjs — do not edit (edit the source, then run
-// `node scripts/gen-shared.mjs`). source-sha256: 87f6258f524ee4d552ec91805b336bb910fd0d3efbcd1544137249cd6a12c3f4
+// GENERATED from react-portal/src/server/lib/component-id.ts by TurboForge scripts/sync.mjs — do not edit (edit the source, then run
+// `node scripts/sync.mjs` in the TurboForge workspace). source-sha256: 87f6258f524ee4d552ec91805b336bb910fd0d3efbcd1544137249cd6a12c3f4
 /**
  * Component id rules: ONE source for every place that validates or parses a component's
  * `<namespace>/<key>` and its import specifiers (`components:<ns>/<key>`, `utilities:<ns>/<key>`).

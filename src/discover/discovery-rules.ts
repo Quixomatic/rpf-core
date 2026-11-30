@@ -1,5 +1,5 @@
-// GENERATED from src/server/forge/discovery-rules.ts by scripts/gen-shared.mjs — do not edit (edit the source, then run
-// `node scripts/gen-shared.mjs`). source-sha256: 556827122a8cac6cfdbf2e9f64a4880d0f833bdeeeb8e8f4c233b93fbf70de84
+// GENERATED from react-portal/src/server/forge/discovery-rules.ts by TurboForge scripts/sync.mjs — do not edit (edit the source, then run
+// `node scripts/sync.mjs` in the TurboForge workspace). source-sha256: 556827122a8cac6cfdbf2e9f64a4880d0f833bdeeeb8e8f4c233b93fbf70de84
 /**
  * Pure rules of the Forge API's data discovery and catalog routes (discovery.ts, .plans/forge-portal-builder.md §4,
  * §5): encoded query parsing and rebuilding, the caps, the sensitive field types, value trimming, the result budget
