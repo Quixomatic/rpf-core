@@ -6,7 +6,16 @@
  *
  *   bun run test/refs.ts
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -213,6 +222,28 @@ try {
         'notFoundReason: a normal page',
         notFoundReason(200, { title: 'Employee Center', h1: 'How can we help?' }) === ''
     );
+    // B9 hr2: React Portal's error card has no h1 and the usual title.
+    ok(
+        'notFoundReason: React Portal\'s "Portal not found" card',
+        /Portal not found/.test(
+            notFoundReason(200, {
+                title: 'HR Portal 2',
+                h1: '',
+                text: 'Portal "hr2" could not load\nPortal not found\nOpen sp\nOpen crm\nOpen app',
+                length: 70,
+            })
+        )
+    );
+    ok('notFoundReason: a "could not load" heading', !!notFoundReason(200, { title: 'x', h1: 'Page could not load' }));
+    ok(
+        'notFoundReason: a long real page that mentions "not found" is kept',
+        notFoundReason(200, {
+            title: 'Help',
+            h1: 'Help',
+            text: 'If a record is not found, ask the desk.',
+            length: 5000,
+        }) === ''
+    );
 
     // Capture: a real page in the capture browser
     let browser = '';
@@ -230,6 +261,12 @@ try {
             if (req.url === '/missing') {
                 res.end(
                     '<!doctype html><html><head><title>Page not found</title></head><body><h1>Page not found</h1></body></html>'
+                );
+                return;
+            }
+            if (req.url === '/portal-missing') {
+                res.end(
+                    '<!doctype html><html><head><title>HR Portal 2</title></head><body><div class="card"><div>Portal "hr2" could not load</div><pre>Portal not found</pre><button>Open sp</button></div></body></html>'
                 );
                 return;
             }
@@ -320,6 +357,41 @@ try {
             gone = e.code;
         }
         ok('capture: an HTTP 404 fails the capture', gone === 'not_found', gone);
+        let portalMissing = '';
+        try {
+            await captureUrl(
+                WS,
+                { url: `http://127.0.0.1:${port}/portal-missing`, widths: [800], id: 'portal-missing' },
+                { settleMs: 50 }
+            );
+        } catch (e: any) {
+            portalMissing = e.code;
+        }
+        ok(
+            'capture: React Portal\'s "Portal not found" page fails the capture',
+            portalMissing === 'not_found',
+            portalMissing
+        );
+        ok(
+            'capture: refused captures leave no folder under references/',
+            !existsSync(join(WS, 'references', 'portal-missing')) &&
+                !readdirSync(join(WS, 'references')).some((d) => /missing|gone/.test(d)),
+            readdirSync(join(WS, 'references'))
+        );
+        let recapture = '';
+        try {
+            await captureUrl(
+                WS,
+                { url: `http://127.0.0.1:${port}/missing`, widths: [800], id: ref.id },
+                { settleMs: 50 }
+            );
+        } catch (e: any) {
+            recapture = e.code;
+        }
+        ok(
+            "capture: a refused recapture keeps the reference's screenshots",
+            recapture === 'not_found' && existsSync(join(folder, '600-light.png'))
+        );
         const vp = await captureUrl(
             WS,
             { url: `http://127.0.0.1:${port}/shell`, widths: [800], id: 'shell-vp' },

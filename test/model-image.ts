@@ -6,7 +6,7 @@
  *
  *   bun run test/model-image.ts
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { blank, decodePng, encodePng, fill, type Rgba } from '../src/compare/image.ts';
@@ -21,7 +21,7 @@ import {
     pageImageEncoder,
     type ImageEncoder,
 } from '../src/compare/model-image.ts';
-import { DevPage, findBrowser, openBrowser } from '../src/dev/agent.ts';
+import { DevPage, findBrowser, imageEncoderPage, openBrowser } from '../src/dev/agent.ts';
 
 let failed = 0;
 /** Prints one check. */
@@ -213,6 +213,24 @@ else {
             'browser: full resolution WebP keeps 1280×800',
             full.mimeType === 'image/webp' && full.width === 1280 && full.height === 800
         );
+        // ref_view / ref_compare before any dev page (B9 hr2: PNG): a blank page in the attached browser encodes.
+        const port = readFileSync(join(TMP, 'browser', 'DevToolsActivePort'), 'utf8')
+            .split(/\r?\n/)[0]!
+            .trim();
+        const attach = `http://127.0.0.1:${port}`;
+        const none = await imageEncoderPage(join(TMP, 'ws-none'));
+        ok('encoder page: none without an open page or a browser at hand (never launches one)', none === null);
+        const ep = await imageEncoderPage(join(TMP, 'ws'), attach);
+        ok('encoder page: a blank page in the attached browser', !!ep);
+        const again = await imageEncoderPage(join(TMP, 'ws'), attach);
+        ok('encoder page: reused on the next call', again === ep);
+        if (ep) {
+            const e = await modelImage({ data: png, mimeType: 'image/png' }, { encoder: pageImageEncoder(ep) });
+            ok('encoder page: WebP at 1024×640 without a dev page', e.mimeType === 'image/webp' && e.width === 1024, {
+                mime: e.mimeType,
+                w: e.width,
+            });
+        }
     } finally {
         await browser.close().catch(() => {});
         try {

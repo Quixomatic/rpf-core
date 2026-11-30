@@ -26,6 +26,7 @@ import type { Config } from '../config.ts';
 import type { ForgeClient } from '../client.ts';
 import { readManifest, instanceKey } from '../workspace/manifest.ts';
 import { ensureForgeDir } from '../workspace/layout.ts';
+import { saveAnnotation } from '../annotations/store.ts';
 import type { DevBoot, DevComponent, DevEvent, DevProblem, DevUser } from '../../../dev-host/src/protocol.ts';
 import { compileComponent, type CompileResult } from './compile.ts';
 import { Library } from './library.ts';
@@ -1330,6 +1331,23 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 return send(res, 200, readFileSync(abs), MIME[extname(abs)] || 'application/octet-stream', {
                     'Cache-Control': 'no-cache',
                 });
+            }
+            // Preview annotations from this page without Forge (the dock's Annotate): saved to the workspace's
+            // .forge/annotations/ for `rpf annotations` and the MCP's annotation_read. A local file, no instance write.
+            if (path === '/__rpf/annotations' && req.method === 'POST') {
+                let body: unknown = null;
+                try {
+                    body = JSON.parse((await readBody(req)).toString('utf8') || 'null');
+                } catch {
+                    body = null;
+                }
+                try {
+                    const a = saveAnnotation(o.dir, body);
+                    o.log(`annotation saved: ${a.id}`);
+                    return send(res, 200, JSON.stringify({ id: a.id }), MIME['.json']);
+                } catch (e: any) {
+                    return send(res, 400, JSON.stringify({ error: String(e?.message || e) }), MIME['.json']);
+                }
             }
             const refused = await writeRefusal(req, path);
             if (refused) return send(res, 403, JSON.stringify(refused), MIME['.json']);

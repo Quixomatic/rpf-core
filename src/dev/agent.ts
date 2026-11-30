@@ -285,7 +285,11 @@ export async function openBrowser(o: BrowserOptions & { profileDir: string }): P
         let port = '';
         while (!port && Date.now() < end) {
             await new Promise((r) => setTimeout(r, 100));
-            if (existsSync(portFile)) port = readFileSync(portFile, 'utf8').split(/\r?\n/)[0].trim();
+            try {
+                if (existsSync(portFile)) port = readFileSync(portFile, 'utf8').split(/\r?\n/)[0].trim();
+            } catch {
+                // Windows: Chrome still holds the file it is writing (EBUSY); read it on the next round.
+            }
             if (proc.exitCode !== null) break;
         }
         if (!port) {
@@ -1013,6 +1017,74 @@ export async function openedAgentPage(dir: string): Promise<DevPage | null> {
         if (page) return page;
     }
     return null;
+}
+
+/**
+ * The URL of the blank page that re-encodes images for the model. Forge's live view of the agent browser skips pages
+ * with this URL, so the encoder never takes over the Agent tab.
+ */
+export const IMAGE_ENCODER_URL = 'about:blank#forge-image-encoder';
+
+/** A page that only evaluates scripts (the image encoder's canvas). */
+export interface EvaluatingPage {
+    evaluate(expression: string, timeoutMs?: number): Promise<any>;
+}
+
+/** Blank encoder pages, per browser: the workspace's agent browser, or an attached one by endpoint. */
+const encoderPages = new Map<string, Promise<EvaluatingPage>>();
+
+/**
+ * A page that can re-encode an image for the model (a canvas) without a dev server: an open page of the workspace's
+ * agent browser when there is one, else a blank page (IMAGE_ENCODER_URL, opened once and reused) in a browser this
+ * process can already reach: the workspace's agent browser, or the attached one (Forge's agent browser,
+ * FORGE_DEV_ATTACH). It never launches a browser, so a plain `rpf mcp` without either gets null (the image goes as
+ * PNG). B9 hr2: ref_view and ref_compare sent PNG until a dev_open had opened a page.
+ * @param dir the workspace folder
+ * @param attach the attached browser's DevTools endpoint, if any
+ * @returns the page, or null
+ */
+export async function imageEncoderPage(dir: string, attach?: string): Promise<EvaluatingPage | null> {
+    const open = await openedAgentPage(dir).catch(() => null);
+    if (open) return open;
+    const cur = sessions.get(dir);
+    const key = cur ? `session:${dir}` : attach ? `attach:${attach}` : '';
+    if (!key) return null;
+    let made = encoderPages.get(key);
+    if (!made) {
+        const opening = (async (): Promise<EvaluatingPage> => {
+            const browser = cur ? cur.browser : await openBrowser({ attach, profileDir: '' });
+            const { cdp } = browser;
+            const t = await cdp.send('Target.createTarget', { url: IMAGE_ENCODER_URL, background: true });
+            const a = await cdp.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+            const sessionId = String(a.sessionId);
+            return {
+                async evaluate(expression: string, timeoutMs?: number) {
+                    try {
+                        const r = await cdp.send(
+                            'Runtime.evaluate',
+                            { expression, returnByValue: true, awaitPromise: true },
+                            sessionId,
+                            timeoutMs
+                        );
+                        if (r.exceptionDetails)
+                            throw new Error(
+                                (r.exceptionDetails.exception && r.exceptionDetails.exception.description) ||
+                                    r.exceptionDetails.text
+                            );
+                        return r.result.value;
+                    } catch (e) {
+                        // The page or the browser went away (Forge restarted its browser): open a new one next time.
+                        if (encoderPages.get(key) === opening) encoderPages.delete(key);
+                        throw e;
+                    }
+                },
+            };
+        })();
+        made = opening;
+        encoderPages.set(key, opening);
+        opening.catch(() => encoderPages.get(key) === opening && encoderPages.delete(key));
+    }
+    return made.catch(() => null);
 }
 
 /**

@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ForgeClient } from '../client.ts';
 import { openBrowser, type AgentBrowser } from '../dev/agent.ts';
@@ -236,27 +236,39 @@ export const STYLES_SCRIPT = `((landmarks, props) => {
 /** What the page says about itself, to tell a "Page not found" capture from a real one. */
 const NOT_FOUND_SCRIPT = `(() => {
   const h = document.querySelector('h1');
-  return { title: document.title || '', h1: h ? (h.innerText || '').trim().slice(0, 120) : '', text: (document.body ? document.body.innerText : '').trim().slice(0, 400) };
+  const text = (document.body ? document.body.innerText : '').trim();
+  return { title: document.title || '', h1: h ? (h.innerText || '').trim().slice(0, 120) : '', text: text.slice(0, 400), length: text.length };
 })()`;
 
-/** Titles and headings of error pages (the instance's own "Page not found" included). */
-const NOT_FOUND_RE = /\b(page not found|not found|404|page does ?n[o']?t exist)\b/i;
+/**
+ * Titles, headings and short page texts of error pages: the instance's own "Page not found", and React Portal's error
+ * card ("Portal "hr2" could not load · Portal not found", no h1, the usual title).
+ */
+const NOT_FOUND_RE = /\b(page not found|not found|404|page does ?n[o']?t exist|could ?n[o']?t load|failed to load)\b/i;
+
+/** A page this short is little more than its message, so an error phrase anywhere in it makes it an error page. */
+const SHORT_PAGE_CHARS = 300;
 
 /**
- * Why a capture is an error page, or '' when it isn't: the main document answered 4xx/5xx, or its title or main heading
- * says "Page not found" / 404 (ServiceNow answers an unknown path with 200 and such a page).
+ * Why a capture is an error page, or '' when it isn't: the main document answered 4xx/5xx, its title or main heading
+ * says "Page not found" / 404 / "could not load" (ServiceNow answers an unknown path with 200 and such a page), or the
+ * whole page is a short error message (React Portal's "Portal not found" card).
  * @param status the main document's HTTP status (0 when unknown)
- * @param page the title, the first h1 and the start of the body text
+ * @param page the title, the first h1, the start of the body text and the body text's full length
  */
-export function notFoundReason(status: number, page: { title?: string; h1?: string; text?: string }): string {
+export function notFoundReason(
+    status: number,
+    page: { title?: string; h1?: string; text?: string; length?: number }
+): string {
     if (status >= 400) return `the page answered HTTP ${status}`;
     const title = String(page.title || '').trim();
     const h1 = String(page.h1 || '').trim();
     if (NOT_FOUND_RE.test(title)) return `its title is "${title}"`;
     if (NOT_FOUND_RE.test(h1)) return `its heading is "${h1}"`;
-    // A body that is nothing but the error (short, and it starts with it).
     const text = String(page.text || '').trim();
-    if (text.length < 200 && /^(page not found|404\b)/i.test(text)) return `it reads "${text.slice(0, 60)}"`;
+    const length = typeof page.length === 'number' ? page.length : text.length;
+    if (length < SHORT_PAGE_CHARS && NOT_FOUND_RE.test(text))
+        return `it reads "${text.replace(/\s+/g, ' ').slice(0, 80)}"`;
     return '';
 }
 
@@ -297,6 +309,9 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
     const settleMs = run.settleMs ?? 1200;
     let browser: AgentBrowser | null = null;
     let contextId = '';
+    // A capture that fails (an error page, a page that doesn't load) leaves no empty folder behind for a new reference.
+    const newFolder = !existsSync(folder);
+    let saved = false;
     try {
         browser = await openBrowser({ headless: !run.headed, profileDir });
         const cdp = browser.cdp;
@@ -341,10 +356,19 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
                 await new Promise((r) => setTimeout(r, 150));
             }
         };
-        mkdirSync(folder, { recursive: true });
-        // A capture again replaces the old screenshots (other widths would otherwise linger).
-        for (const f of existing?.files || [])
-            if (/^\d+-(light|dark)\.png$/.test(f)) rmSync(join(folder, f), { force: true });
+        /**
+         * Makes the folder before the first file is written, once the first page passed the error check; a capture
+         * again replaces the old screenshots then (other widths would otherwise linger), so a refused recapture keeps
+         * them.
+         */
+        let prepared = false;
+        const prepare = () => {
+            if (prepared) return;
+            prepared = true;
+            mkdirSync(folder, { recursive: true });
+            for (const f of existing?.files || [])
+                if (/^\d+-(light|dark)\.png$/.test(f)) rmSync(join(folder, f), { force: true });
+        };
         const files: string[] = [];
         let title = '';
         for (const mode of modes)
@@ -409,6 +433,7 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
                     sid
                 );
                 const name = `${width}-${mode}.png`;
+                prepare();
                 writeFileSync(join(folder, name), Buffer.from(shot.data, 'base64'));
                 files.push(name);
                 log(`captured ${name} (${width}×${height})`);
@@ -437,7 +462,7 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
                 }
             }
         const now = new Date().toISOString();
-        return saveRef(dir, {
+        const entry = saveRef(dir, {
             ...(existing || {}),
             id,
             title: input.title?.trim() || existing?.title || title || url.hostname,
@@ -456,7 +481,10 @@ export async function captureUrl(dir: string, input: CaptureInput, run: CaptureR
             description: undefined,
             descriptions: undefined,
         });
+        saved = true;
+        return entry;
     } finally {
+        if (!saved && newFolder) rmSync(folder, { recursive: true, force: true });
         if (browser) {
             if (contextId)
                 await browser.cdp.send('Target.disposeBrowserContext', { browserContextId: contextId }).catch(() => {});
