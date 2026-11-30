@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { ForgeError } from '../errors.ts';
+import { assertWritable } from '../format.ts';
 import type { StoredToken, TokenStore } from '../auth.ts';
 
 /**
@@ -224,8 +225,14 @@ export class CredentialStore {
         return { format: STORE_FORMAT, secrets: v.secrets || {}, tokens: v.tokens || {} };
     }
 
-    /** Write the whole content (atomic, owner-only; the previous file is kept as .prev). */
+    /**
+     * Write the whole content (atomic, owner-only; the previous file is kept as .prev).
+     * @param content the secrets and tokens
+     * @throws FormatTooNewError when the file on disk has a newer envelope format (nothing is changed)
+     */
     write(content: StoreContent): void {
+        // read() already refuses a newer envelope; a direct write must not replace one either.
+        assertWritable(this.file, STORE_FORMAT);
         let key = this.keys.get();
         if (!key) {
             if (existsSync(this.file))

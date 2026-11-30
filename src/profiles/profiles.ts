@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { dirname, join, resolve } from 'node:path';
 import { AUTH_KINDS, buildConfig, type AuthMode, type Config } from '../config.ts';
 import { ForgeError } from '../errors.ts';
+import { assertWritable } from '../format.ts';
 import { MANIFEST } from '../workspace/layout.ts';
 import { instanceKey } from '../workspace/manifest.ts';
 import { tokenKey, type TokenStore } from '../auth.ts';
@@ -81,7 +82,15 @@ export function readProfiles(file = profilesFile()): ProfilesFile {
     };
 }
 
+/**
+ * Writes config.json (atomic, owner-only), stamped with this build's format.
+ * @param p the profiles content
+ * @param file the config file (default: the rpf home's config.json)
+ * @throws FormatTooNewError when the file on disk was written by a newer rpf or Forge app (nothing is changed)
+ */
 export function writeProfiles(p: ProfilesFile, file = profilesFile()): void {
+    // The npm rpf and the desktop app's bundled rpf share this file: never flatten a newer one's format.
+    assertWritable(file, PROFILES_FORMAT);
     const dir = dirname(file);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.tmp`;
