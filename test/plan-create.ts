@@ -4,12 +4,7 @@
  *
  *   bun run test/plan-create.ts
  */
-import {
-    LOCAL_PLAN_PREFIX,
-    confirmCreatePlan,
-    createsSignature,
-    dryRunCreatePortal,
-} from '#src/create/plan-create.ts';
+import { LOCAL_PLAN_PREFIX, confirmCreatePlan, createsSignature, dryRunCreatePortal } from '#src/create/plan-create.ts';
 
 let failed = 0;
 /** Prints one check. */

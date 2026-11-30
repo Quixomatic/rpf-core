@@ -26,13 +26,7 @@ import {
     recipesText,
     type Pattern,
 } from '#src/discover/patterns.ts';
-import {
-    catalogSummaryText,
-    fallbackCatalog,
-    normalizeCatalog,
-    searchCatalog,
-    useOf,
-} from '#src/discover/catalog.ts';
+import { catalogSummaryText, fallbackCatalog, normalizeCatalog, searchCatalog, useOf } from '#src/discover/catalog.ts';
 import { capRows, cutStrings, graphqlRefusal, MAX_BYTES, shapeOnly, shrinkJson } from '#src/discover/data.ts';
 import { stem, tokens } from '#src/discover/instance.ts';
 
@@ -158,7 +152,8 @@ const fromDoc = lib
     : patternFromFile(listPage, 'patterns/list-page.md');
 if (lib) {
     const pages: Record<string, string> = { ...FIXTURES };
-    for (const f of lib.patternFiles(join(REPO, 'docs', 'patterns'))) pages['docs/' + f.rel] = readFileSync(f.file, 'utf8');
+    for (const f of lib.patternFiles(join(REPO, 'docs', 'patterns')))
+        pages['docs/' + f.rel] = readFileSync(f.file, 'utf8');
     for (const [name, text] of Object.entries(pages)) {
         const a = parsePatternFrontmatter(text);
         const b = lib.parsePatternFrontmatter(text);
@@ -172,7 +167,8 @@ if (lib) {
         const doc = patternFromDoc(lib.renderPatternBody(text), 'pat/' + src.id);
         ok(
             `seeded round trip: ${name}`,
-            !!doc && JSON.stringify({ ...doc, source: '', path: '' }) === JSON.stringify({ ...src, source: '', path: '' }),
+            !!doc &&
+                JSON.stringify({ ...doc, source: '', path: '' }) === JSON.stringify({ ...src, source: '', path: '' }),
             [doc, src]
         );
     }
@@ -181,7 +177,8 @@ if (lib) {
         'a seeded page (the ```yaml pattern fence) parses to the same pattern as its source',
         !!fromDoc &&
             !!fromFile &&
-            JSON.stringify({ ...fromDoc, source: '', path: '' }) === JSON.stringify({ ...fromFile, source: '', path: '' }),
+            JSON.stringify({ ...fromDoc, source: '', path: '' }) ===
+                JSON.stringify({ ...fromFile, source: '', path: '' }),
         [fromDoc, fromFile]
     );
     ok(
