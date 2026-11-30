@@ -203,9 +203,15 @@ export async function refreshCache(home: string, fetchImpl: FetchLike, now = Dat
 
 export type Installer = 'npm' | 'pnpm' | 'bun' | 'yarn' | 'unknown';
 
-/** The global install command per installer (unknown → npm's, printed rather than run). */
-export function installCommand(i: Installer): { cmd: string; args: string[]; text: string } {
-    const target = `${PACKAGE_NAME}@latest`;
+/**
+ * The global install command per installer (unknown → npm's, printed rather than run).
+ * @param i the installer
+ * @param target what to install (default the registry's latest; a tarball path when testing an update locally)
+ */
+export function installCommand(
+    i: Installer,
+    target = `${PACKAGE_NAME}@latest`
+): { cmd: string; args: string[]; text: string } {
     const table: Record<Installer, [string, string[]]> = {
         npm: ['npm', ['install', '-g', target]],
         pnpm: ['pnpm', ['add', '-g', target]],
@@ -311,6 +317,9 @@ export interface RunningRpf {
     /** Its install folder (installRoot), '' for a source checkout. */
     root: string;
     startedAt: string;
+    /** Forge only: its port, and that it can update itself out of process (`rpf update` asks it to). */
+    port?: number;
+    handoff?: boolean;
 }
 
 /** The folder of running-process records. */
@@ -324,12 +333,18 @@ function runningDir(home: string): string {
  * @param home the rpf config dir
  * @param command the long-running command (forge, dev, mcp)
  * @param root this process's install folder (installRoot)
+ * @param extra Forge's port and handoff support
  */
-export function markRunning(home: string, command: string, root: string): void {
+export function markRunning(
+    home: string,
+    command: string,
+    root: string,
+    extra: Pick<RunningRpf, 'port' | 'handoff'> = {}
+): void {
     const file = join(runningDir(home), `${process.pid}.json`);
     try {
         mkdirSync(runningDir(home), { recursive: true });
-        const rec: RunningRpf = { pid: process.pid, command, root, startedAt: new Date().toISOString() };
+        const rec: RunningRpf = { pid: process.pid, command, root, startedAt: new Date().toISOString(), ...extra };
         writeFileSync(file, JSON.stringify(rec) + '\n');
     } catch {
         // A read-only home only costs the warning.
@@ -345,7 +360,7 @@ export function markRunning(home: string, command: string, root: string): void {
 }
 
 /** True when a process with this pid exists (signal 0 only checks; EPERM means it exists but isn't ours). */
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
     try {
         process.kill(pid, 0);
         return true;
