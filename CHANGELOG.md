@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.1 (unreleased)
+## 1.0.1 (2026-12-01)
 
 - React Portal sign-in: `checkOAuthClient()` asks the instance anonymously (a GET of `oauth_auth.do`) whether it has
   the oauth-code client and its redirect, so an instance without React Portal's client (`react-portal-forge-mcp`) is
