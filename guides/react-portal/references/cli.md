@@ -39,6 +39,7 @@ With `--json` every command prints `{ "ok": true, "command": "...", ... }`. Work
 
 | Command | What it does |
 |---|---|
+| `rpforge auth add https://dev12345.service-now.com --oauth --login` | React Portal sign-in: a profile named after the host, browser OAuth through the client React Portal installs, signed in right away. `--client-id` / `--redirect-uri` use your own client |
 | `rpforge auth add dev --instance dev12345 --kind oauth-code` | Adds a profile. Kinds: `basic`, `oauth-password`, `oauth-client`, `oauth-code`, `bearer`, `apikey`, `mtls`, `session`. Secrets come from stdin, an environment variable or a hidden prompt, never a plain flag |
 | `rpforge auth login dev` | Browser sign-in (oauth-code), or fetches a token now (other OAuth kinds) |
 | `rpforge auth list` | Profiles and token state, never secrets |

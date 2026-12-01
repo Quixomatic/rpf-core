@@ -7,6 +7,9 @@ Start with `rpforge doctor` (or `rpforge doctor --json`): one line per check, wi
 | Symptom | Fix |
 |---|---|
 | `unauthenticated`, HTTP 401 | The credentials were rejected. `rpforge auth status` shows the profile and kind. OAuth: `rpforge auth login dev`. Basic: re-add the profile with the right password (`rpforge auth add dev --force`) |
+| `oauth_client_missing` (exit 4) | The instance doesn't have React Portal's sign-in client (React Portal not installed, or too old). Use your own OAuth client (`--kind oauth-code --client-id …`) or `--kind basic` |
+| `oauth_bad_redirect` (exit 4) | The client doesn't allow the redirect. React Portal's client only accepts `http://localhost:8765/callback`: drop `--redirect-uri` |
+| `port_busy` | Port 8765 is taken, usually by a sign-in still waiting (Forge or another terminal). Finish or cancel it, or use `auth login --paste` |
 | `login_required` | An `oauth-code` profile without a token: `rpforge auth login dev` (a person at a browser) |
 | `forbidden`, HTTP 403 without a Forge code | The platform refused: the token's scope, an API access policy, or the user lacks the Forge role. Ask an admin |
 | `credential_store` | The OS keyring isn't reachable. In CI, set `RPFORGE_KEY_SOURCE=env` and `RPFORGE_ENCRYPTION_KEY`, or use `RP_*` environment variables without profiles |

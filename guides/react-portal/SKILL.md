@@ -43,8 +43,7 @@ Read the reference pages when the task needs them:
 ## 1. Set up and check
 
 ```sh
-rpforge auth add dev --instance dev12345 --kind oauth-code
-rpforge auth login dev
+rpforge auth add https://dev12345.service-now.com --oauth --login   # React Portal sign-in: no client to look up
 rpforge doctor
 ```
 

@@ -2,6 +2,8 @@
  * Signing in, for the front ends' `auth login | status | logout` commands (forge-mcp's auth-cli.ts, rpforge's
  * `auth` group):
  *
+ *   checkOAuthClient  asks the instance, without signing in, whether it knows the oauth-code client and its
+ *                  redirect (so a missing React Portal client is named before the browser opens).
  *   loginWithCode  oauth-code: authorization code + PKCE in the browser, through a one-shot loopback server on the
  *                  configured redirect URI (default http://localhost:8765/callback, which must be the Application
  *                  Registry client's Redirect URL). `browser: false` prints the URL instead of opening it; `paste`
@@ -16,11 +18,15 @@ import { spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { createInterface } from 'node:readline';
 import { randomBytes } from 'node:crypto';
-import type { Config } from './config.ts';
+import { FORGE_OAUTH_CLIENT_ID, FORGE_OAUTH_REDIRECT_URI, type Config } from './config.ts';
 import { ForgeClient, ForgeError } from './client.ts';
 import { base64url, pkcePair, saveToken, storedFrom, tokenRequest } from './auth.ts';
 import { forgeFetch } from './transport.ts';
 
+/**
+ * Opens a URL in the default browser, best effort (the callers print the URL too).
+ * @param url the page to open
+ */
 export function openBrowser(url: string): void {
     const [cmd, args] =
         process.platform === 'win32'
@@ -39,6 +45,11 @@ export function openBrowser(url: string): void {
     }
 }
 
+/**
+ * One line from stdin, for the paste-back sign-in.
+ * @param question the prompt, written to stderr
+ * @returns the trimmed answer
+ */
 function ask(question: string): Promise<string> {
     const rl = createInterface({ input: process.stdin as any, output: process.stderr as any });
     return new Promise((done) =>
@@ -49,7 +60,13 @@ function ask(question: string): Promise<string> {
     );
 }
 
-/** The authorize URL for a PKCE login. */
+/**
+ * The authorize URL for a PKCE login.
+ * @param c the configuration (instance, client, redirect, scope)
+ * @param state the anti-forgery state echoed back on the redirect
+ * @param challenge the PKCE S256 code challenge
+ * @returns the oauth_auth.do URL to open
+ */
 export function authorizeUrl(c: Config, state: string, challenge: string): string {
     const u = new URL(c.oauth.authorizeUrl);
     u.searchParams.set('response_type', 'code');
@@ -60,6 +77,84 @@ export function authorizeUrl(c: Config, state: string, challenge: string): strin
     u.searchParams.set('code_challenge_method', 'S256');
     if (c.oauth.scope) u.searchParams.set('scope', c.oauth.scope);
     return u.toString();
+}
+
+/** What the instance said about an oauth-code client before any sign-in (see checkOAuthClient). */
+export interface OAuthClientCheck {
+    /**
+     * ok: the instance would show its login page; missing_client: no active client with that id (or one that
+     * refuses this request); bad_redirect: the client exists but doesn't allow this redirect; unknown: some other
+     * answer (a proxy, an outage), so the sign-in goes ahead and the browser shows what happened.
+     */
+    state: 'ok' | 'missing_client' | 'bad_redirect' | 'unknown';
+    /** The configuration uses React Portal's built-in client. */
+    builtIn: boolean;
+    /** What to tell the user ('' for ok and unknown). */
+    message: string;
+}
+
+/**
+ * The message for a client the instance refused, worded for the built-in client or a custom one.
+ * @param c the configuration that was checked
+ * @param state the refusal
+ * @returns one or two sentences naming what to do next
+ */
+export function oauthClientMessage(c: Config, state: 'missing_client' | 'bad_redirect'): string {
+    const builtIn = c.oauth.clientId === FORGE_OAUTH_CLIENT_ID;
+    if (state === 'missing_client')
+        return builtIn
+            ? `This instance doesn't have React Portal's sign-in client (${FORGE_OAUTH_CLIENT_ID}): React Portal isn't installed there, or is older than the release that adds it. Use a custom OAuth client or basic auth instead.`
+            : `The instance doesn't accept OAuth client "${c.oauth.clientId}": check that it exists and is active in the Application Registry (System OAuth > Application Registry) and that it allows PKCE.`;
+    return builtIn && c.oauth.redirectUri !== FORGE_OAUTH_REDIRECT_URI
+        ? `React Portal's sign-in client only accepts the redirect ${FORGE_OAUTH_REDIRECT_URI}; remove the custom redirect (${c.oauth.redirectUri}) or use a client of your own.`
+        : `The instance's OAuth client "${c.oauth.clientId}" doesn't allow the redirect ${c.oauth.redirectUri}: add it to the client's Redirect URL in the Application Registry.`;
+}
+
+/**
+ * Asks the instance whether it knows the oauth-code client, without signing in: an anonymous GET of the authorize
+ * URL. ServiceNow answers a known client (with a matching redirect) by sending the browser to its login page (302),
+ * and an unknown one with 401 "unauthorized_client" (or "Invalid redirect_uri") before any login, so a missing
+ * React Portal client is named before the browser opens on a dead end. Any other answer is "unknown" and never
+ * blocks a sign-in.
+ * @param c the configuration (oauth-code)
+ * @param timeoutMs how long to wait for the instance
+ * @returns the outcome and, for a refusal, what to tell the user
+ */
+export async function checkOAuthClient(c: Config, timeoutMs = 15000): Promise<OAuthClientCheck> {
+    const builtIn = c.oauth.clientId === FORGE_OAUTH_CLIENT_ID;
+    const unknown: OAuthClientCheck = { state: 'unknown', builtIn, message: '' };
+    if (!c.instance || !c.oauth.clientId) return unknown;
+    // A throwaway state and challenge: the request only has to look like a real PKCE sign-in.
+    const url = authorizeUrl(c, base64url(randomBytes(16)), pkcePair().challenge);
+    let res: Response;
+    try {
+        res = await forgeFetch(url, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) }, c);
+    } catch {
+        return unknown;
+    }
+    if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel().catch(() => {});
+        return { state: 'ok', builtIn, message: '' };
+    }
+    const body = await res.text().catch(() => '');
+    if (res.status === 400 || res.status === 401) {
+        if (/redirect_uri/i.test(body))
+            return { state: 'bad_redirect', builtIn, message: oauthClientMessage(c, 'bad_redirect') };
+        if (/unauthorized_client|invalid_client/i.test(body))
+            return { state: 'missing_client', builtIn, message: oauthClientMessage(c, 'missing_client') };
+    }
+    return unknown;
+}
+
+/**
+ * checkOAuthClient as a guard, so a sign-in stops with a clear message when the instance refused the client.
+ * @param c the configuration (oauth-code)
+ * @throws ForgeError oauth_client_missing or oauth_bad_redirect
+ */
+export async function assertOAuthClient(c: Config): Promise<void> {
+    const r = await checkOAuthClient(c);
+    if (r.state === 'missing_client') throw new ForgeError(401, 'oauth_client_missing', r.message);
+    if (r.state === 'bad_redirect') throw new ForgeError(400, 'oauth_bad_redirect', r.message);
 }
 
 const PAGE = (title: string, body: string) =>
@@ -134,7 +229,12 @@ export function waitForCode(
     );
     const ready = Promise.all(binds).then(() => {
         if (!servers.length) {
-            const e = new ForgeError(0, 'port_busy', `Can't listen on port ${port} for the sign-in redirect: ${why}`);
+            // The redirect is registered on the client (React Portal's allows only :8765), so the port can't move.
+            const e = new ForgeError(
+                0,
+                'port_busy',
+                `Can't listen on port ${port} for the sign-in redirect (${why}). Another sign-in may still be waiting there (in Forge or a terminal): finish or cancel it and try again, or use --paste.`
+            );
             fail(e);
             throw e;
         }
@@ -158,12 +258,20 @@ export function waitForCode(
     return { done, ready, stop };
 }
 
-/** Authorization code + PKCE; stores the tokens. */
+/**
+ * Authorization code + PKCE; stores the tokens. The client is checked first (checkOAuthClient), so an instance
+ * without it fails here with a clear message instead of on the instance's error page.
+ * @param c the configuration (oauth-code)
+ * @param opts browser: open it (default) or only print the URL; paste: no loopback server; check: false skips the
+ *   client check; log: where progress lines go; appName: the name on the "signed in" page
+ * @throws ForgeError oauth_client_missing / oauth_bad_redirect / port_busy / oauth_denied / oauth_timeout
+ */
 export async function loginWithCode(
     c: Config,
-    opts: { browser?: boolean; paste?: boolean; log?: (s: string) => void; appName?: string } = {}
+    opts: { browser?: boolean; paste?: boolean; check?: boolean; log?: (s: string) => void; appName?: string } = {}
 ): Promise<void> {
     const log = opts.log || ((s: string) => process.stderr.write(s + '\n'));
+    if (opts.check !== false) await assertOAuthClient(c);
     const { verifier, challenge } = pkcePair();
     const state = base64url(randomBytes(24));
     const url = authorizeUrl(c, state, challenge);

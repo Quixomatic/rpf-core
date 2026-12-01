@@ -114,6 +114,40 @@ export function normalizeInstance(v: string): string {
     return `https://${s}`;
 }
 
+/**
+ * A profile name suggested by an instance, so adding one can take just the URL: the host's first label
+ * (https://acme-dev.service-now.com → acme-dev), cut to PROFILE_NAME's rules.
+ * @param instance an instance name or URL
+ * @returns the suggestion, or '' when nothing usable is left
+ */
+export function profileNameFor(instance: string): string {
+    const url = normalizeInstance(instance);
+    if (!url) return '';
+    let host = '';
+    try {
+        host = new URL(url).hostname;
+    } catch {
+        return '';
+    }
+    // An IP address or localhost keeps its whole host, a real instance its first label.
+    const label = /^[\d.]+$/.test(host) || host === 'localhost' ? host : host.split('.')[0]!;
+    const name = label
+        .replace(/[^A-Za-z0-9._-]/g, '-')
+        .replace(/^[^A-Za-z0-9]+/, '')
+        .slice(0, 64);
+    return PROFILE_NAME.test(name) ? name : '';
+}
+
+/**
+ * Whether a CLI argument is an instance URL rather than a profile name (`rpf auth add https://acme.service-now.com`).
+ * Bare words stay names, since "dev12345" is a valid name and a valid instance alike.
+ * @param v the argument
+ * @returns true for a URL or a dotted host name
+ */
+export function looksLikeInstance(v: string): boolean {
+    return /^https?:\/\//i.test(v) || /\.service-now\.com\/?$/i.test(v);
+}
+
 /* ---------------- Settings names ---------------- */
 
 /** Profile fields → the RP_* / FORGE_* setting each one stands for. */

@@ -122,6 +122,24 @@ export const FORGE_MCP_LOGIN = '`forge-mcp auth login` (bun run auth login in pa
  */
 export const FORGE_OAUTH_CLIENT_ID = 'react-portal-forge-mcp';
 
+/**
+ * The loopback redirect the React Portal client is registered with (its Redirect URL on the instance). The platform
+ * matches it exactly, so the built-in sign-in always listens here; another redirect needs a client of your own.
+ */
+export const FORGE_OAUTH_REDIRECT_URI = 'http://localhost:8765/callback';
+
+/** What the sign-in pickers call the built-in client, so the CLI and Forge name it the same way. */
+export const FORGE_OAUTH_CLIENT_LABEL = 'React Portal sign-in (installed with React Portal)';
+
+/**
+ * Whether a configuration signs in through the client React Portal installs (oauth-code with no client of its own).
+ * @param c the resolved configuration
+ * @returns true for the built-in "React Portal sign-in"
+ */
+export function usesBuiltInClient(c: Config): boolean {
+    return c.auth === 'oauth-code' && c.oauth.clientId === FORGE_OAUTH_CLIENT_ID;
+}
+
 function inferAuth(setting: SettingSource): AuthMode {
     if (setting('RP_TOKEN')) return 'bearer';
     if (setting('RP_COOKIE')) return 'session';
@@ -148,7 +166,7 @@ export function buildConfig(setting: SettingSource, extra: Partial<Config> = {})
             clientId: setting('RP_OAUTH_CLIENT_ID') || (auth === 'oauth-code' ? FORGE_OAUTH_CLIENT_ID : ''),
             clientSecret: setting('RP_OAUTH_CLIENT_SECRET'),
             scope: setting('RP_OAUTH_SCOPE'),
-            redirectUri: setting('RP_OAUTH_REDIRECT_URI') || 'http://localhost:8765/callback',
+            redirectUri: setting('RP_OAUTH_REDIRECT_URI') || FORGE_OAUTH_REDIRECT_URI,
             tokenUrl: setting('RP_OAUTH_TOKEN_URL') || (instance ? instance + '/oauth_token.do' : ''),
             authorizeUrl: setting('RP_OAUTH_AUTHORIZE_URL') || (instance ? instance + '/oauth_auth.do' : ''),
         },

@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { FORGE_MCP_LOGIN, type AuthMode, type Config } from './config.ts';
+import { FORGE_MCP_LOGIN, FORGE_OAUTH_CLIENT_ID, type AuthMode, type Config } from './config.ts';
 import { ForgeError } from './errors.ts';
 import { forgeFetch, tlsOptions } from './transport.ts';
 
@@ -344,7 +344,10 @@ export function describeAuth(c: Config): string {
         case 'oauth-client':
             return `oauth-client (client ${c.oauth.clientId.slice(0, 6)}…)${cert}`;
         case 'oauth-code':
-            return `oauth-code (client ${c.oauth.clientId.slice(0, 6)}…)${cert}`;
+            // The built-in client is named for what it is, so lists don't show a truncated id nobody chose.
+            return c.oauth.clientId === FORGE_OAUTH_CLIENT_ID
+                ? `oauth-code (React Portal sign-in)${cert}`
+                : `oauth-code (client ${c.oauth.clientId.slice(0, 6)}…)${cert}`;
         default:
             return c.auth + cert;
     }
