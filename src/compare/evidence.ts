@@ -100,13 +100,18 @@ export function evidenceFile(dir: string, id: string, file: string): Buffer | nu
 export function listEvidence(dir: string, o: { ref?: string; limit?: number } = {}): Record<string, any>[] {
     const root = compareDir(dir);
     if (!existsSync(root)) return [];
-    const out: Record<string, any>[] = [];
-    for (const id of readdirSync(root)
-        .filter((n) => EVIDENCE_ID.test(n))
-        .sort()
-        .reverse()) {
+    // Newest first by createdAt (ms), not by id: ids carry one-second precision plus a random suffix, so two
+    // results saved in the same second would otherwise come back in random order (a flaky CI failure).
+    const records: any[] = [];
+    for (const id of readdirSync(root).filter((n) => EVIDENCE_ID.test(n))) {
         const r: any = readEvidence(dir, id);
-        if (!r || (o.ref && r.ref !== o.ref)) continue;
+        if (r && !(o.ref && r.ref !== o.ref)) records.push(r);
+    }
+    records.sort(
+        (a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || (b.id < a.id ? -1 : 1)
+    );
+    const out: Record<string, any>[] = [];
+    for (const r of records) {
         out.push({
             id: r.id,
             kind: r.kind,

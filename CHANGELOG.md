@@ -5,6 +5,8 @@ every release round gives all of them the same version.
 
 ## 1.0.2 (unreleased)
 
+- `listEvidence` (MCP `compare_list`, `rpf compare` lists) sorts newest first by `createdAt` instead of by id: two results saved in the same second came back in random order (a flaky CI failure in rpf-cli).
+
 - Staying current (.plans/forge-repull.md in react-portal): `workspace/behind.ts` `behind()` answers "is this workspace
   behind its instance?" from one metadata read (`content=false`, no file content): the records the instance changed since
   the base (who and when), the records changed locally (`localChanges()`, local reads only) and which incoming changes
