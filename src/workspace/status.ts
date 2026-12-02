@@ -21,6 +21,7 @@ import {
 import { instanceKey, readManifest, type InstanceState, type Manifest } from './manifest.ts';
 import { decompose, headerOf, IDENTITY, isIgnored, isUnitKey, ownFields, type Unit } from './units.ts';
 import { aliasedUnits, renameView, type RenameView } from './rename.ts';
+import { gitSync } from './git-sync.ts';
 
 /**
  * Three-way status (.plans/forge-local-workspace.md §4.2). For every unit of portal.mjs (one per record, keyed
@@ -750,6 +751,8 @@ export function report(a: Analysis): Record<string, unknown> {
         if (rn && ln.key === rn.to) ln.renamedFrom = rn.from;
         return ln;
     });
+    const conflictLines = lines(a, conflicts, true);
+    const localLines = lines(a, local, false);
     return {
         dir: a.dir,
         on: a.instKey,
@@ -764,8 +767,12 @@ export function report(a: Analysis): Record<string, unknown> {
         read: a.full ? 'content' : 'metadata',
         clean: !local.length && !instance.length && !conflicts.length && !markers.length,
         counts,
-        conflicts: lines(a, conflicts, true),
-        local: lines(a, local, false).map((ln) => {
+        // Records, as git counts commits (.plans/forge-repull.md): behind = the instance changed them since the base
+        // (a pull takes them), ahead = changed here (a push writes them); conflicts count on both sides.
+        behind: instLines.length + conflictLines.length,
+        ahead: localLines.length + conflictLines.length,
+        conflicts: conflictLines,
+        local: localLines.map((ln) => {
             const rn = a.renames.active.find((x) => x.to === ln.key);
             if (rn) ln.renamedFrom = rn.from;
             return ln;
@@ -797,5 +804,6 @@ function groupDirs(entries: Entry[]): Map<string, string | null> {
 export async function status(client: ForgeClient, args: { workspace: string }): Promise<Record<string, unknown>> {
     const started = Date.now();
     const a = await analyze(args.workspace, client);
-    return { ...report(a), ms: Date.now() - started };
+    // The other upstream: the workspace's git branch against its remote (fetched, as T3's status refresh does).
+    return { ...report(a), git: gitSync(a.dir, { fetch: true }), ms: Date.now() - started };
 }

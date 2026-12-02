@@ -23,6 +23,7 @@ import { diffData } from './compare.ts';
 import { unifiedDiff } from './diff.ts';
 import { ownFields, type Unit } from './units.ts';
 import { RECORD_IMPORT_STATEMENT_SOURCE } from '#src/create/component-id.ts';
+import { gitSync } from './git-sync.ts';
 import {
     componentRecord,
     CONTENT_TYPES,
@@ -914,11 +915,24 @@ async function dryPush(
     if (rep.markers.length)
         return { refused: true, reason: 'Files still have merge conflict markers', markers: rep.markers };
     const unknownBase = a.entries.filter((e) => e.b === undefined && e.l !== e.r);
+    // The git upstream (no fetch here: the status checks fetch): behind means teammates' work isn't in these files.
+    const g = gitSync(a.dir);
+    const gitFirst =
+        g.behind > 0
+            ? `The git branch is ${g.behind} commit(s) behind ${g.upstream}: pull git first (workspace_pull { git: true }; rpf pull --git), then the instance, then push`
+            : undefined;
     if (!force && (rep.conflicts.length || unknownBase.length))
         return {
             refused: true,
             reason: 'Conflicts (or records without a known base) are open: workspace_diff, then workspace_resolve, or push with force: true to make the instance match the files',
             conflicts: rep.conflicts,
+            // The same stale-base fields as a planned push: a pull usually comes first (it lists the conflicts too).
+            behind: rep.behind,
+            pullFirst: rep.instance.length
+                ? `The instance changed ${rep.behind} record(s) since your base: pull first (workspace_pull; rpf pull), then resolve what is left`
+                : undefined,
+            gitBehind: g.behind || undefined,
+            gitFirst,
         };
 
     const selected = a.entries.filter((e) =>
@@ -991,6 +1005,15 @@ async function dryPush(
         pushed: b.pushed,
         overwrites: force ? b.overwrites : undefined,
         instanceChangesLeftAlone: b.skipped.length ? b.skipped : undefined,
+        // A stale base (.plans/forge-repull.md): the push still writes only local changes and leaves the instance's
+        // alone, but the result mixes two versions of the portal, so front ends say "pull first" before pushing.
+        behind: force ? undefined : rep.behind,
+        pullFirst:
+            !force && rep.behind
+                ? `The instance changed ${rep.behind} record(s) since your base: pull first (workspace_pull; rpf pull) so the push builds on the latest`
+                : undefined,
+        gitBehind: g.behind || undefined,
+        gitFirst,
         kept: b.kept.length ? b.kept : undefined,
         problems: b.problems.length ? b.problems : undefined,
         pending: pending || undefined,

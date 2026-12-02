@@ -29,6 +29,27 @@ hr-portal/
   `rpforge rename component:acme/old-card component:acme/new-card` copies the folder to the new key (a create on
   push) and marks the old one `"active": false`.
 
+## Staying current: behind the instance, behind git
+
+A workspace has two upstreams, and either can move while you work:
+
+- **The instance.** Someone edits the portal in Studio, another agent seeds it, a teammate pushes their workspace.
+  `rpforge status --quick` (MCP `workspace_behind`) answers in one metadata read: how many records the instance
+  changed since your base (`behind`), how many you changed (`ahead`), and which incoming changes land on records you
+  edited too (collisions). `rpforge pull --check` (`workspace_pull { check: true }`) shows what a re-pull takes and the
+  conflicts it leaves; `rpforge pull` (`workspace_pull`) takes it: untouched files update, your edits stay, collisions
+  stay yours as conflicts (`.forge/conflicts/`) for `rpforge resolve`. A pull never writes to the instance.
+- **Git.** Teammates push commits to the workspace's repository. `rpforge status` and `status --quick` fetch and show
+  `git main ↔ origin/main: behind N · ahead M` (nothing without a remote). `rpforge pull --git`
+  (`workspace_pull { git: true }`) fast-forwards (`git pull --ff-only`); a diverged branch is refused: rebase or merge
+  it with git. When the incoming commits bring a new `forge.workspace.json`, the local `.forge/base/` is dropped and
+  rebuilt from it; files a teammate committed but never pushed to the instance then read as local changes.
+
+When both are behind, the order is **git first, then the instance, then push**: a teammate's commits may already hold
+the instance changes and their base. `rpforge push` (and Forge's push dialog) warns when either upstream is ahead of
+you ("pull first"); it still writes only your changes and leaves theirs alone. Before editing a workspace that others
+may have changed, check it: `rpforge status --quick` or `workspace_behind`.
+
 ## `portal.mjs`
 
 `export default { ... }`: pure data. No imports, logic, variables or comments (notes go in README.md); rpforge reads

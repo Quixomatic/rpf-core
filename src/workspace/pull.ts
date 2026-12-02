@@ -18,8 +18,9 @@ import {
 import { instanceKey, readManifest, writeManifest, type Manifest } from './manifest.ts';
 import { localComponentIds, trackedComponents } from './tracked.ts';
 import { compareDirs, type Comparison } from './compare.ts';
-import { analyze, componentDir, fileHash, FORMATTED } from './status.ts';
-import { resync } from './resolve.ts';
+import { analyze, componentDir, fileHash, FORMATTED, report, type SnapshotSource } from './status.ts';
+import { resync, resyncPlan } from './resolve.ts';
+import { gitPull } from './git-sync.ts';
 import { decompose } from './units.ts';
 
 /**
@@ -56,6 +57,16 @@ export interface PullArgs {
     budgetKb?: number;
     /** Resync: leave records removed locally removed (default: restore them from the instance). */
     keepRemoved?: boolean;
+    /**
+     * An existing workspace only: report what the re-pull would do (pullPlan) and write nothing, locally or on the
+     * instance.
+     */
+    check?: boolean;
+    /**
+     * An existing workspace only: fast-forward its git branch from the upstream (`git pull --ff-only`) instead of
+     * pulling the instance (git-sync.ts gitPull).
+     */
+    git?: boolean;
 }
 
 function targetDir(args: PullArgs, slug: string): string {
@@ -90,6 +101,32 @@ function pickUpdateSet(snap: Snapshot, wanted: string): { id: string; name: stri
 
 export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<string, unknown>> {
     const started = Date.now();
+    if (args.git) {
+        const where = args.out
+            ? isAbsolute(args.out)
+                ? args.out
+                : resolve(args.out)
+            : args.name
+              ? targetDir(args, '')
+              : '';
+        if (!where || !readManifest(where)) throw new Error('git: name an existing workspace (out or name)');
+        return { mode: 'git', dir: where, ...gitPull(where) };
+    }
+    if (args.check) {
+        const where = args.out
+            ? isAbsolute(args.out)
+                ? args.out
+                : resolve(args.out)
+            : args.name
+              ? targetDir(args, '')
+              : // The default folder of a portal pulled by slug (<workspaces folder>/<slug>).
+                args.portal && /^[a-z][a-z0-9-]*$/.test(args.portal)
+                ? targetDir(args, args.portal)
+                : '';
+        if (!where || !readManifest(where))
+            throw new Error('check: name an existing workspace (out or name); a first pull has nothing to compare');
+        return pullPlan(client, { workspace: where, keepRemoved: args.keepRemoved });
+    }
     // A component workspace: no portal, and an app / component list or a folder that is one already.
     const asked = args.out
         ? isAbsolute(args.out)
@@ -367,4 +404,57 @@ function brief(c: Comparison) {
         differ: c.differ,
         portal: c.portal,
     };
+}
+
+/**
+ * The re-pull's dry run (`rpf pull --check`, workspace_pull { check: true }, Forge's pull dialog): the full three-way
+ * analysis a resync starts from, and its decisions (resolve.ts resyncPlan): the instance changes it takes (who and
+ * when), the local removals it restores, the conflicts it leaves for resolve, and how many local changes it keeps.
+ * Writes nothing, locally or on the instance.
+ * @param client the Forge client (unused when source is given)
+ * @param args.workspace the workspace folder
+ * @param args.keepRemoved as the pull's keepRemoved
+ * @param args.source a snapshot source (tests)
+ */
+export async function pullPlan(
+    client: ForgeClient | null,
+    args: { workspace: string; keepRemoved?: boolean; source?: SnapshotSource }
+): Promise<Record<string, unknown>> {
+    const started = Date.now();
+    const a = await analyze(args.workspace, client, { full: true, source: args.source });
+    const plan = resyncPlan(a, args.keepRemoved);
+    const rep: any = report(a);
+    const n = rep.counts || {};
+    return {
+        dryRun: true,
+        mode: 'resync',
+        dir: a.dir,
+        on: a.instKey,
+        ...(isComponentManifestState(a.manifest) ? { kind: 'component', app: a.inst.app } : { portal: a.inst.portal }),
+        syncedAt: a.inst.syncedAt,
+        upToDate: !plan.taken.length && !plan.restored.length && !plan.conflicts.length,
+        take: rep.instance,
+        conflicts: rep.conflicts,
+        restore: plan.restored,
+        // Local removals are restored unless keepRemoved; every other local change is kept.
+        keptLocal: rep.local.filter((l: any) => args.keepRemoved || l.change !== 'removed'),
+        renames: rep.renames,
+        counts: {
+            take: rep.instance.length,
+            conflicts: rep.conflicts.length,
+            restore: plan.restored.length,
+            local: n.local || 0,
+        },
+        next:
+            plan.taken.length || plan.restored.length || plan.conflicts.length
+                ? 'workspace_pull (rpf pull) applies it; conflicts stay local for workspace_resolve'
+                : 'Nothing to take: the workspace has the latest from the instance',
+        notes: a.notes,
+        ms: Date.now() - started,
+    };
+}
+
+/** A component workspace's manifest (no portal). */
+function isComponentManifestState(m: Manifest): boolean {
+    return m.kind === 'component';
 }

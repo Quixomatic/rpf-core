@@ -91,7 +91,10 @@ Seeds never publish and never delete. Records the empty draft made that the pack
 |---|---|
 | `rpforge pull hr-portal --update-set "HR Portal (React Portal)"` | A fresh pull into `<folder>/<slug>` (`--out` for the exact folder). Inside a workspace, `rpforge pull` re-syncs it three ways. Read-only on the instance |
 | `rpforge pull hr-portal --out ./hr --mode adopt --update-set "HR Portal (React Portal)"` | Adopts a folder that already has files (nothing overwritten; the instance becomes the base) |
-| `rpforge status` | Local changes, instance changes (who and when), conflicts, renames, untracked files. Exit 1 with open conflicts |
+| `rpforge status` | Behind / ahead of the instance and of git (fetched), local changes, instance changes (who and when), conflicts, renames, untracked files. Exit 1 with open conflicts |
+| `rpforge status --quick` | One metadata read: how far behind the instance (and git) the workspace is, which incoming changes collide with your edits |
+| `rpforge pull --check` | The re-pull's dry run: what it takes from the instance, the conflicts it leaves, the local changes it keeps |
+| `rpforge pull --git` | Fast-forwards the workspace's git branch from its upstream (teammates' commits). Git first, then the instance, then push |
 | `rpforge diff` | Unified diffs for files, field diffs for `portal.mjs` records |
 | `rpforge diff page:home --against instance` | One entry against the instance now (`base`, `instance`, `local-instance`) |
 | `rpforge resolve take-instance page:home` | The instance's version wins |

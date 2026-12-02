@@ -476,11 +476,21 @@ export async function resolveEntries(
  * instance-deleted records are applied locally; local changes stay; conflicts stay local and keep their base
  * (the instance copy goes to .forge/conflicts/); records removed locally are restored unless keepRemoved.
  */
-export async function resync(
-    client: ForgeClient,
-    a: Analysis,
-    opts: { keepRemoved?: boolean; instState?: Partial<InstanceState> }
-): Promise<Record<string, unknown>> {
+/** What a resync does with each entry: take the instance side, restore a local removal, keep, or a conflict. */
+export interface ResyncPlan {
+    ops: Op[];
+    taken: string[];
+    restored: string[];
+    conflicts: string[];
+}
+
+/**
+ * The resync's decisions (shared by the pull and its dry run, pullPlan): instance changes are taken, records removed
+ * locally are restored unless keepRemoved, conflicts stay local, everything else is kept.
+ * @param a the full analysis
+ * @param keepRemoved leave records removed locally removed
+ */
+export function resyncPlan(a: Analysis, keepRemoved?: boolean): ResyncPlan {
     const ops: Op[] = [];
     const conflicts: string[] = [];
     const taken: string[] = [];
@@ -488,18 +498,29 @@ export async function resync(
     for (const e of a.entries) {
         if (e.state === 'conflict') {
             conflicts.push(e.id);
-            if (!e.unit && a.rFiles && a.rFiles.has(e.id))
-                writeText(join(a.dir, FORGE_DIR, 'conflicts'), e.id + '.instance', a.rFiles.get(e.id)!);
             continue;
         }
         if (e.state === 'instance') {
             ops.push({ e, local: 'instance' });
             taken.push(e.id);
-        } else if (e.state === 'local' && e.change === 'removed' && !opts.keepRemoved) {
+        } else if (e.state === 'local' && e.change === 'removed' && !keepRemoved) {
             ops.push({ e, local: 'instance' });
             restored.push(e.id);
         } else if (e.unit || e.state !== 'clean' || e.b === undefined) ops.push({ e, local: 'keep' });
     }
+    return { ops, taken, restored, conflicts };
+}
+
+export async function resync(
+    client: ForgeClient,
+    a: Analysis,
+    opts: { keepRemoved?: boolean; instState?: Partial<InstanceState> }
+): Promise<Record<string, unknown>> {
+    const { ops, taken, restored, conflicts } = resyncPlan(a, opts.keepRemoved);
+    // The instance copy of each conflicting file, for workspace_resolve and an editor's merge view.
+    for (const id of conflicts)
+        if (!isUnitKey(id) && a.rFiles && a.rFiles.has(id))
+            writeText(join(a.dir, FORGE_DIR, 'conflicts'), id + '.instance', a.rFiles.get(id)!);
     const applied = await applyOps(a, client, ops, { instState: opts.instState });
     const after = await analyze(a.dir, null, { snapshot: a.snap });
     const rep = report(after) as any;

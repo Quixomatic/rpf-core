@@ -3,6 +3,24 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.2 (unreleased)
+
+- Staying current (.plans/forge-repull.md in react-portal): `workspace/behind.ts` `behind()` answers "is this workspace
+  behind its instance?" from one metadata read (`content=false`, no file content): the records the instance changed since
+  the base (who and when), the records changed locally (`localChanges()`, local reads only) and which incoming changes
+  collide with local edits. `pullPlan()` (`pull({ check: true })`) is the re-pull's dry run: what it takes, the conflicts it
+  leaves, what it restores and keeps; it writes nothing. `resolve.ts` `resyncPlan()` holds the decisions both share.
+- `status()` reports `behind` / `ahead` (records, conflicts on both sides) and `git`; the push dry run (and its conflict
+  refusal) adds `behind`, `pullFirst`, `gitBehind` and `gitFirst` so front ends can say "pull first".
+- The git upstream: `workspace/git-sync.ts` `gitSync()` (a quiet fetch, then behind / ahead of `@{u}` for the commits
+  that touch the workspace folder, branch-wide counts, incoming files) and `gitPull()` (`git pull --ff-only`; refused
+  when diverged). A pull that brings a new `forge.workspace.json` drops the stale `.forge/base/` (rebuilt from it and the
+  instance), and an uncommitted, regenerated manifest gives way to the incoming one unless it holds local renames.
+  `pull({ git: true })` runs it. Tests: `test/repull.ts`, `test/repull-git.ts` (local bare repo), shared fake instance
+  `test/fixtures/fake-portal.ts`.
+- Guides: "Staying current: behind the instance, behind git" in `references/workspace.md`; the new commands in
+  `references/cli.md`.
+
 ## 1.0.1 (2026-12-01)
 
 - React Portal sign-in: `checkOAuthClient()` asks the instance anonymously (a GET of `oauth_auth.do`) whether it has
