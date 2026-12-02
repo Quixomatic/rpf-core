@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.2 (unreleased)
+## 1.0.2 (2026-12-02)
 
 - `listEvidence` (MCP `compare_list`, `rpf compare` lists) sorts newest first by `createdAt` instead of by id: two results saved in the same second came back in random order (a flaky CI failure in rpf-cli).
 

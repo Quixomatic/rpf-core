@@ -1,6 +1,6 @@
 {
     "name": "@quixomatic/rpf-core",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "Shared core of the rpf CLI, its MCP server and Forge: instance profiles and sign-in, the Forge API client, discovery, local workspaces, plans, refs, component templates, guides and examples for React Portal on ServiceNow. TypeScript source, meant to be bundled.",
     "keywords": [
         "servicenow",
