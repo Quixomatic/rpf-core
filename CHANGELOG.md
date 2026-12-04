@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.4 (unreleased)
+## 1.0.4 (2026-12-04)
 
 - Workspace editor types (`workspace/types.ts`): VS Code's TypeScript now understands React Portal's import names in
   a local workspace (completions, hovers and go to definition on `components:*`, `utilities:*` and
