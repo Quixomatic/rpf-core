@@ -33,13 +33,22 @@ const IN_CHUNK = 40;
 const LEGACY_CRITERIA = /^x_312987_portal_(?:portal|page|item|panel|variant|placement|vrule)_uc(?:_no)?$/;
 
 /**
+ * View rules, record header fields, form formatters and list cell renderers keep their table names on the workspace
+ * wire (x_312987_portal_view_rule, …), but since React Portal 1.85.0 the rows live in one table,
+ * x_312987_portal_view_config (a kind each), and update sets name them after it.
+ */
+const LEGACY_VIEW_CONFIG = /^x_312987_portal_(?:view_rule|record_field|formatter|cell_renderer)$/;
+
+/**
  * The table a record's update-set entries are named after (`<table>_<sys_id>`): the record's own table, except for
- * criteria links, whose legacy wire names map to x_312987_portal_criteria_link.
+ * criteria links, whose legacy wire names map to x_312987_portal_criteria_link, and the four view configuration kinds,
+ * which map to x_312987_portal_view_config.
  * @param table the record's table as the workspace knows it
  * @returns the table name sys_update_xml uses
  */
 export function captureTable(table: string): string {
-    return LEGACY_CRITERIA.test(table) ? P + 'criteria_link' : table;
+    if (LEGACY_CRITERIA.test(table)) return P + 'criteria_link';
+    return LEGACY_VIEW_CONFIG.test(table) ? P + 'view_config' : table;
 }
 
 interface Row {

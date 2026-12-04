@@ -5,6 +5,11 @@ every release round gives all of them the same version.
 
 ## 1.0.3 (unreleased)
 
+- Update-set capture check: view rules, record header fields, form formatters and list cell renderers keep their
+  legacy wire names (`x_312987_portal_view_rule`, `_record_field`, `_formatter`, `_cell_renderer`), but since React
+  Portal 1.85.0 the rows live in `x_312987_portal_view_config` (a `kind` each), and their `sys_update_xml` entries are
+  named after it. `captureTable()` maps the four names. Test: `test/capture.ts`.
+
 - Update-set capture check (`workspace/capture.ts`, `rpf status` / the push plan's capture lines): criteria records
   keep their legacy wire names (`x_312987_portal_page_uc`, …`_no`), but since React Portal 1.80.0 the links live in
   `x_312987_portal_criteria_link`, and their `sys_update_xml` entries are named after it. `captureTable()` maps the 14

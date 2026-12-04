@@ -28,7 +28,10 @@ for (const owner of ['portal', 'page', 'item', 'panel', 'variant', 'placement', 
         ok(`${t} → criteria_link`, captureTable(t) === LINK, captureTable(t));
     }
 
-for (const t of [P + 'page', P + 'placement', P + 'menu_item', P + 'criteria_link', P + 'view_rule', 'db_image'])
+for (const kind of ['view_rule', 'record_field', 'formatter', 'cell_renderer'])
+    ok(`${P + kind} → view_config`, captureTable(P + kind) === P + 'view_config', captureTable(P + kind));
+
+for (const t of [P + 'page', P + 'placement', P + 'menu_item', P + 'criteria_link', P + 'view_config', 'db_image'])
     ok(`${t} keeps its name`, captureTable(t) === t, captureTable(t));
 
 ok('a lookalike outside React Portal keeps its name', captureTable('x_other_page_uc') === 'x_other_page_uc');
