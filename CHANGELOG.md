@@ -3,6 +3,13 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.3 (unreleased)
+
+- Update-set capture check (`workspace/capture.ts`, `rpf status` / the push plan's capture lines): criteria records
+  keep their legacy wire names (`x_312987_portal_page_uc`, …`_no`), but since React Portal 1.80.0 the links live in
+  `x_312987_portal_criteria_link`, and their `sys_update_xml` entries are named after it. `captureTable()` maps the 14
+  legacy names, so criteria links no longer read "not captured". Test: `test/capture.ts`.
+
 ## 1.0.2 (2026-12-02)
 
 - `listEvidence` (MCP `compare_list`, `rpf compare` lists) sorts newest first by `createdAt` instead of by id: two results saved in the same second came back in random order (a flaky CI failure in rpf-cli).

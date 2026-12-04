@@ -26,6 +26,22 @@ const P = 'x_312987_portal_';
 const RP_SCOPE_NAME = 'x_312987_portal';
 const IN_CHUNK = 40;
 
+/**
+ * Criteria records keep their legacy m2m table names on the workspace wire (x_312987_portal_page_uc, …_no), but since
+ * React Portal 1.80.0 the rows live in one table, x_312987_portal_criteria_link, and update sets name them after it.
+ */
+const LEGACY_CRITERIA = /^x_312987_portal_(?:portal|page|item|panel|variant|placement|vrule)_uc(?:_no)?$/;
+
+/**
+ * The table a record's update-set entries are named after (`<table>_<sys_id>`): the record's own table, except for
+ * criteria links, whose legacy wire names map to x_312987_portal_criteria_link.
+ * @param table the record's table as the workspace knows it
+ * @returns the table name sys_update_xml uses
+ */
+export function captureTable(table: string): string {
+    return LEGACY_CRITERIA.test(table) ? P + 'criteria_link' : table;
+}
+
 interface Row {
     key: string;
     table: string;
@@ -154,7 +170,7 @@ export async function captureCoverage(client: ForgeClient, a: Analysis): Promise
             client,
             'sys_update_xml',
             'name',
-            rows.map((r) => `${r.table}_${r.id}`),
+            rows.map((r) => `${captureTable(r.table)}_${r.id}`),
             ['name', 'update_set', 'action', 'sys_updated_on']
         );
     } catch (e) {
@@ -206,7 +222,7 @@ export async function captureCoverage(client: ForgeClient, a: Analysis): Promise
             }
             continue;
         }
-        const versions = byName.get(`${r.table}_${r.id}`) || [];
+        const versions = byName.get(`${captureTable(r.table)}_${r.id}`) || [];
         const mine = versions.find((x) => x.update_set === setId);
         const line: CaptureLine = { key: r.key, table: r.table, id: r.id, status: 'none' };
         if (mine && mine.action === 'DELETE') line.status = 'delete';
