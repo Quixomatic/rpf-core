@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.3 (unreleased)
+## 1.0.3 (2026-12-04)
 
 - Update-set capture check: view rules, record header fields, form formatters and list cell renderers keep their
   legacy wire names (`x_312987_portal_view_rule`, `_record_field`, `_formatter`, `_cell_renderer`), but since React
