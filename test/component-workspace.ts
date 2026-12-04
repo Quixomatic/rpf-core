@@ -191,6 +191,14 @@ try {
     );
     ok('no portal.mjs', !existsSync(join(dir, 'portal.mjs')));
     ok('base marker written', existsSync(join(dir, '.forge/base/.base')));
+    ok(
+        'pull wrote the editor types (tsconfig.json, .forge/types)',
+        r.types &&
+            r.types.tsconfig === 'written' &&
+            existsSync(join(dir, 'tsconfig.json')) &&
+            existsSync(join(dir, '.forge/types/tsconfig.base.json')),
+        r.types
+    );
     const man = readManifest(dir)!;
     const inst = Object.values(man.instances)[0];
     ok(

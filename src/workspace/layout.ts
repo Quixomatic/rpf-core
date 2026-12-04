@@ -49,9 +49,17 @@ export const BASE_MARK = '.base';
 
 /**
  * Workspace files that never mirror an instance record (rpforge init writes the dotfiles; stage.json holds the
- * component stage's presets, .plans/component-workspaces.md §5).
+ * component stage's presets, .plans/component-workspaces.md §5; tsconfig.json is the editor's config, types.ts).
  */
-export const LOCAL_ONLY = new Set(['README.md', MANIFEST, '.gitignore', '.prettierrc.json', 'stage.json', BASE_MARK]);
+export const LOCAL_ONLY = new Set([
+    'README.md',
+    MANIFEST,
+    '.gitignore',
+    '.prettierrc.json',
+    'stage.json',
+    'tsconfig.json',
+    BASE_MARK,
+]);
 
 /**
  * React Portal's code style (the repo's .prettierrc.json): semicolons, single quotes, 4 spaces, 120 columns, es5

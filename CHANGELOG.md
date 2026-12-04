@@ -3,6 +3,51 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.4 (unreleased)
+
+- Workspace editor types (`workspace/types.ts`): VS Code's TypeScript now understands React Portal's import names in
+  a local workspace (completions, hovers and go to definition on `components:*`, `utilities:*` and
+  `@portal/runtime`).
+  - `tsconfig.json` at the root: one line, `"extends": "./.forge/types/tsconfig.base.json"`. Written only when the
+    workspace has none; a `tsconfig.json` or `jsconfig.json` of the user's own is never changed (a warning names the
+    `extends` line to add). Skipping it (`tsconfig: false`, init's `--no-tsconfig`) is remembered in
+    `.forge/types/state.json`. `tsconfig.json` joins `LOCAL_ONLY`, so it is never pushed and never reads as untracked.
+  - `.forge/types/`: `tsconfig.base.json` (the instance compiler's options; `paths` map `components:<ns>/<key>` and
+    `utilities:<ns>/<key>` to the workspace's `components/@<ns>/<key>/main.tsx`, then to `.forge/deps/`, and `react`,
+    `react-dom` and their subpaths to the copied types), the host's `portal-runtime.d.ts` and `host-kit.d.ts`,
+    `stubs.d.ts` (anything else is `any`) and `node_modules/` with React's types (`@types/react`, `@types/react-dom`,
+    `csstype`) and the libraries `host-kit.d.ts` re-exports (`utilities:react-query` is `export * from
+    '@tanstack/react-query'`): TanStack Query, Table and Virtual with their cores, and dnd-kit. Declarations,
+    `package.json` and licenses only, no `.d.cts` or legacy builds; rewritten only when a version changes.
+    `kit-libs.d.ts` declares `utilities:dnd-kit`'s exports while `host-kit.d.ts` declares that module without any (it
+    goes away by itself once the host's file has them).
+  - `.forge/deps/@<ns>/<key>/`: read-only copies of the records the workspace's components import but don't hold
+    (two import hops, at most 150 records), read with `GET /component/source`, with `index.json` (revision, hop) and a
+    README. A refresh replaces the set; a missing record is reported and typed as `any`; no access to component source
+    or every read failing keeps the old copies.
+  - `workspaceTypes()` is `rpf types` / MCP `workspace_types`; `check: true` (`typesStatus`) reports what is stale and
+    writes nothing.
+- `pull()` refreshes the editor types after every fresh, adopt and re-sync pull (`types: false` skips it, `deps:
+  false` skips the copies, `tsconfig` as above); a dry run (`check`) and `git` write none. A types failure never fails
+  the pull: it comes back as `types.error`.
+- `check --tsc` / `workspace_check { tsc: true }` compiles with the same config: the root `tsconfig.json` when it
+  extends the base, else the base. The `@app/*` second mapping is gone (it resolved the host kit's
+  `components:button` to an app record named `button`), tsc runs from the workspace folder, and records outside the
+  workspace are typed from their `.forge/deps` copies instead of `any` (made once when the workspace has none). The
+  `.forge/tsconfig.json` and `.forge/stubs.d.ts` that older runs left are removed. It never writes the root config.
+- The host declarations ship with rpf-core in `types/` (`portal-runtime.d.ts`, `host-kit.d.ts`), synced from React
+  Portal's host by the TurboForge sync. New dependencies, the versions rpf-dev-host runs: `@types/react` and
+  `@types/react-dom` 19.3.0, `@tanstack/react-query` 5.108.0, `@tanstack/react-table` 8.21.3, `@tanstack/react-virtual`
+  3.14.26, `@dnd-kit/core` 6.3.1, `@dnd-kit/sortable` 10.0.0, `@dnd-kit/utilities` 3.2.2. `TYPE_PACKAGES`,
+  `typePackageDirs()` and `copyTypePackage()` are exported for rpf's build.
+- `rpf dev`'s compile passes `tsconfigRaw: {}` to esbuild, so no `tsconfig.json` (the workspace's, or one in a folder
+  above) changes how components compile; the instance compiler reads none either.
+- Guides: `workspace.md` ("Editor types (VS Code)", the folder layout) and `cli.md` (`rpforge types`, `check --tsc`).
+- Tests: `test/types.ts` (the generated files and mappings, own / jsconfig / skipped root configs, the dependency
+  copies against a fake instance, `tscCheck`, and TypeScript's language service over the fixture: resolution, no
+  diagnostics, go to definition, hover, completions of the kit, `@portal/runtime`, `utilities:react-query` and
+  `utilities:dnd-kit`); `test/component-workspace.ts` (a pull writes the types).
+
 ## 1.0.3 (2026-12-04)
 
 - Update-set capture check: view rules, record header fields, form formatters and list cell renderers keep their

@@ -189,6 +189,9 @@ export async function compileComponent(input: CompileInput): Promise<CompileResu
     try {
         result = await es.build({
             absWorkingDir: dir,
+            // No tsconfig.json from the folders above: the instance compiler (Sucrase) reads none, and a workspace's
+            // editor config (types.ts) maps react to its type declarations, which must never reach a bundle.
+            tsconfigRaw: {},
             entryPoints: [entry],
             bundle: true,
             write: false,

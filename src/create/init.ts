@@ -69,7 +69,15 @@ export interface InitAnswers {
     access?: { roles?: string[]; can?: string[]; cannot?: string[] };
     /** The workspace folder (absolute or relative to where init runs). */
     folder?: string;
-    extras?: { prettierrc?: boolean; gitignore?: boolean; git?: boolean; readme?: boolean; skills?: boolean };
+    extras?: {
+        prettierrc?: boolean;
+        gitignore?: boolean;
+        git?: boolean;
+        readme?: boolean;
+        skills?: boolean;
+        /** The root tsconfig.json (editor types, workspace/types.ts). */
+        tsconfig?: boolean;
+    };
 }
 
 /** The --answers file's JSON schema (rpforge init --answers-schema). */
@@ -171,6 +179,7 @@ export const ANSWERS_SCHEMA = {
                 git: { type: 'boolean' },
                 readme: { type: 'boolean' },
                 skills: { type: 'boolean' },
+                tsconfig: { type: 'boolean' },
             },
         },
     },

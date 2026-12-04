@@ -101,7 +101,8 @@ Seeds never publish and never delete. Records the empty draft made that the pack
 | `rpforge resolve take-local page:home` | Yours wins; the next push writes it over the instance |
 | `rpforge resolve merge components/@acme/order-card/main.tsx` | Files through `git merge-file`, records field by field |
 | `rpforge check` | Prettier, the lint, the instance compile of changed components, the push dry run. Writes nothing |
-| `rpforge check --tsc` | Adds `tsc --noEmit` over the components with the host's types (informational) |
+| `rpforge check --tsc` | Adds `tsc --noEmit` with the workspace's editor config (`tsconfig.json`, the host's types, the `.forge/deps` copies; informational) |
+| `rpforge types` | Writes the editor types (`tsconfig.json` when missing, `.forge/types/`) and refreshes `.forge/deps` (read-only copies of imported records). `--no-deps` stays offline; `--check` reports what is stale. Every pull does it too (`--no-types` skips) |
 | `rpforge check --update-set` | Adds update-set coverage (needs read access to update sets, normally admin) |
 | `rpforge push --no-interactive` | The dry run: the plan and its `planHash` |
 | `rpforge push --plan-hash 3f9c2a7e` | Writes exactly that plan; refused if anything changed since |

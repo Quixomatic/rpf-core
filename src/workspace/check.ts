@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import type { ForgeClient } from '#src/client.ts';
-import { ensureForgeDir, formatFile, roots } from './layout.ts';
+import { formatFile, roots } from './layout.ts';
+import { readDepsIndex, refreshDeps, tscConfigFor, writeLocalTypes, type DepsResult } from './types.ts';
 import { analyze, report, recordOfPath, type Analysis } from './status.ts';
 import { checkComponents, dryRunPush } from './push.ts';
 import { captureCoverage } from './capture.ts';
@@ -25,7 +26,8 @@ import { outOfPlanComponents, outOfPlanText } from '#src/plans-components.ts';
  *   status      the three-way analysis (conflicts, markers, local changes)
  *   local       Prettier on every changed file (the repo's .prettierrc.json), a small lint of component code
  *               (compiler reserved names, responsive display variants that lose to later widget sheets),
- *               optional tsc (a generated .forge/tsconfig.json over the host's runtime and kit types)
+ *               optional tsc (the workspace's editor config, types.ts: tsconfig.json or the base config,
+ *               with the host's runtime and kit types and the .forge/deps copies of imported records)
  *   instance    the push dry run with check: true, so the instance compiles every changed component with the
  *               new files (source-service check(), nothing saved) and validates every record (refs, regions,
  *               counters, scope). Its planHash can be pushed directly. When the push is refused (conflicts),
@@ -139,8 +141,21 @@ function findTsc(dir: string): string {
     return '';
 }
 
-/** tsc --noEmit over the workspace's components with the host's runtime and kit types (informational). */
-function tscCheck(a: Analysis, files: string[]): Record<string, unknown> {
+/**
+ * tsc --noEmit over the workspace's components (informational), with the same config the editor uses (types.ts):
+ * the types under .forge/types are refreshed first, and the dependency copies are made once when the workspace has
+ * none yet (every pull refreshes them). The root tsconfig.json is never written here: check is a report, its writes
+ * stay under .forge/.
+ * @param client the instance client (the first dependency copy)
+ * @param a the analysis (the workspace folder)
+ * @param files the changed files (their diagnostics are listed)
+ * @returns the tsc summary, or why it was skipped
+ */
+export async function tscCheck(
+    client: ForgeClient,
+    a: Pick<Analysis, 'dir'>,
+    files: string[]
+): Promise<Record<string, unknown>> {
     const tscJs = roots.tsc || findTsc(a.dir);
     if (!tscJs || !existsSync(tscJs))
         return {
@@ -148,57 +163,36 @@ function tscCheck(a: Analysis, files: string[]): Record<string, unknown> {
                 ? `TypeScript not found at ${tscJs} (npm install in the repo root)`
                 : 'TypeScript not found (install typescript in the workspace or next to the CLI)',
         };
-    const forge = ensureForgeDir(a.dir);
-    const types = roots.hostTypes ? roots.hostTypes.split('\\').join('/') : '';
-    const nm = roots.typesFrom ? roots.typesFrom.split('\\').join('/') : '';
-    // Workspace components resolve to their own folders; every other components:/utilities: import is `any`.
-    writeFileSync(
-        join(forge, 'stubs.d.ts'),
-        "declare module 'components:*';\ndeclare module 'utilities:*';\ndeclare module '*.css';\n",
-        'utf8'
-    );
-    const config = {
-        compilerOptions: {
-            target: 'ES2022',
-            module: 'ESNext',
-            moduleResolution: 'bundler',
-            jsx: 'react-jsx',
-            noEmit: true,
-            strict: false,
-            skipLibCheck: true,
-            allowJs: false,
-            esModuleInterop: true,
-            allowImportingTsExtensions: true,
-            typeRoots: nm ? [nm + '/@types'] : undefined,
-            types: nm ? ['react'] : [],
-            baseUrl: '..',
-            paths: {
-                'components:*': ['components/@*/main.tsx', 'components/@app/*/main.tsx'],
-                'utilities:*': ['components/@*/main.tsx', 'components/@app/*/main.tsx'],
-            },
-        },
-        include: ['../components/**/*.tsx', '../components/**/*.ts', 'stubs.d.ts'].concat(
-            types ? [types + '/*.d.ts'] : []
-        ),
-    };
-    writeFileSync(join(forge, 'tsconfig.json'), JSON.stringify(config, null, 4) + '\n', 'utf8');
-    const r = spawnSync('node', [tscJs, '-p', join(forge, 'tsconfig.json'), '--pretty', 'false'], {
-        cwd: forge,
+    const local = writeLocalTypes(a.dir, { leaveRoot: true });
+    let deps: DepsResult | undefined;
+    if (!readDepsIndex(a.dir)) {
+        try {
+            deps = await refreshDeps(client, a.dir);
+        } catch (e) {
+            deps = { records: 0, files: 0, missing: [], failed: [], skipped: String((e as Error).message || e) };
+        }
+    }
+    const config = tscConfigFor(a.dir);
+    // From the workspace folder, so diagnostics name workspace-relative paths (components/@ns/key/main.tsx(3,7)).
+    const r = spawnSync('node', [tscJs, '-p', config, '--pretty', 'false'], {
+        cwd: a.dir,
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
     });
     const lines = String(r.stdout || '')
         .split(/\r?\n/)
-        .filter((l) => /error TS\d+/.test(l));
-    const norm = (l: string) => l.replace(/\\/g, '/').replace(/^\.\.\//, '');
+        .filter((l) => /error TS\d+/.test(l))
+        .map((l) => l.split('\\').join('/'));
     const changed = new Set(files);
-    const inChanged = lines.map(norm).filter((l) => [...changed].some((f) => l.startsWith(f + '(')));
+    const inChanged = lines.filter((l) => [...changed].some((f) => l.startsWith(f + '(')));
     return {
-        config: '.forge/tsconfig.json',
+        config,
         errors: lines.length,
         inChangedFiles: inChanged.length,
         diagnostics: inChanged.slice(0, 50),
-        note: 'Informational: the instance compile (Sucrase, no type check) is authoritative; imports outside the workspace are typed as any.',
+        deps: deps ? { records: deps.records, skipped: deps.skipped } : undefined,
+        warnings: local.warnings.length ? local.warnings : undefined,
+        note: 'Informational: the instance compile (Sucrase, no type check) is authoritative. Records outside the workspace are typed from their .forge/deps copies (rpf types refreshes them), or as any.',
     };
 }
 
@@ -257,7 +251,7 @@ export async function check(client: ForgeClient, args: CheckArgs): Promise<Recor
 
     const prettier = await prettierCheck(a, files);
     const lintHits = lint(a, files);
-    const tsc = args.tsc ? tscCheck(a, files) : undefined;
+    const tsc = args.tsc ? await tscCheck(client, a, files) : undefined;
 
     // The push dry run with compile checks (saves .forge/last-plan.json: its planHash is pushable).
     let push: any;

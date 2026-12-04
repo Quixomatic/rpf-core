@@ -22,6 +22,7 @@ import { analyze, componentDir, fileHash, FORMATTED, report, type SnapshotSource
 import { resync, resyncPlan } from './resolve.ts';
 import { gitPull } from './git-sync.ts';
 import { decompose } from './units.ts';
+import { workspaceTypes } from './types.ts';
 
 /**
  * workspace_pull (.plans/forge-local-workspace.md §3): read one portal through GET /workspace/snapshot and
@@ -67,6 +68,12 @@ export interface PullArgs {
      * pulling the instance (git-sync.ts gitPull).
      */
     git?: boolean;
+    /** Refresh the editor types afterwards (types.ts: .forge/types, .forge/deps, tsconfig.json). Default true. */
+    types?: boolean;
+    /** With types: copy the imported records' sources into .forge/deps (default true). */
+    deps?: boolean;
+    /** With types: the root tsconfig.json (types.ts LocalTypesOptions.tsconfig; false = init --no-tsconfig). */
+    tsconfig?: boolean;
 }
 
 function targetDir(args: PullArgs, slug: string): string {
@@ -99,7 +106,31 @@ function pickUpdateSet(snap: Snapshot, wanted: string): { id: string; name: stri
     );
 }
 
+/**
+ * Pulls (see the module comment), then refreshes the workspace's editor types (types.ts) unless `types: false`. A
+ * dry run (check) and the git fast-forward write no types. A types failure never fails the pull: it comes back as
+ * `types.error`.
+ * @param client the instance client
+ * @param args the pull's arguments
+ * @returns the pull's report, with `types`
+ */
 export async function pull(client: ForgeClient, args: PullArgs): Promise<Record<string, unknown>> {
+    const result = await pullRecords(client, args);
+    if (args.git || args.check || args.types === false || typeof result.dir !== 'string') return result;
+    try {
+        result.types = await workspaceTypes(client, {
+            workspace: result.dir,
+            deps: args.deps,
+            tsconfig: args.tsconfig,
+        });
+    } catch (e) {
+        result.types = { error: String((e as Error).message || e) };
+    }
+    return result;
+}
+
+/** The pull itself: the git fast-forward, the dry run, or the fresh / adopt / resync write. */
+async function pullRecords(client: ForgeClient, args: PullArgs): Promise<Record<string, unknown>> {
     const started = Date.now();
     if (args.git) {
         const where = args.out

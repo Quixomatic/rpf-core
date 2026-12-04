@@ -15,6 +15,16 @@
             "source": "react-portal/packages/portal-host/src/runtime/color.js",
             "sourceSha": "f74cf9b0a31a899d00960957b44499634f9a0b65c2873feea97a905126295b1d",
             "copySha": "f74cf9b0a31a899d00960957b44499634f9a0b65c2873feea97a905126295b1d"
+        },
+        "types/host-kit.d.ts": {
+            "source": "react-portal/packages/portal-host/types/host-kit.d.ts",
+            "sourceSha": "64b23c68a8ab624871655ea0d6783773bb79835c9b5e924550c16966cf15e1d9",
+            "copySha": "64b23c68a8ab624871655ea0d6783773bb79835c9b5e924550c16966cf15e1d9"
+        },
+        "types/portal-runtime.d.ts": {
+            "source": "react-portal/packages/portal-host/types/portal-runtime.d.ts",
+            "sourceSha": "477ae05833d431fe96c5d78b1d29add8dc45f084e5cc3e1d9e69e29300427821",
+            "copySha": "477ae05833d431fe96c5d78b1d29add8dc45f084e5cc3e1d9e69e29300427821"
         }
     }
 }

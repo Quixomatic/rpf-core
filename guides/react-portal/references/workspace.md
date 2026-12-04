@@ -18,7 +18,9 @@ hr-portal/
 ├── assets/                   images (png, jpeg, gif, webp, avif, ico, svg up to 2 MB) that the files name
 ├── forge.workspace.json      the manifest: the base state of every record. Commit it with the files
 ├── README.md, .gitignore, .prettierrc.json   local only, never pushed
-└── .forge/                   gitignored: base snapshot, conflicts, the last plan, overwritten values
+├── tsconfig.json             the editor's config (extends .forge/types/tsconfig.base.json); local only
+└── .forge/                   gitignored: base snapshot, conflicts, the last plan, overwritten values,
+                              types/ (editor types) and deps/ (read-only copies of imported records)
 ```
 
 - Only records of the **portal's own application** are files. Components it uses from React Portal (the `app/*`
@@ -28,6 +30,26 @@ hr-portal/
 - A component's namespace and key can't change after it exists. To move one,
   `rpforge rename component:acme/old-card component:acme/new-card` copies the folder to the new key (a create on
   push) and marks the old one `"active": false`.
+
+## Editor types (VS Code)
+
+Every pull (and `rpforge types`, MCP `workspace_types`) writes what an editor's TypeScript service needs to understand
+React Portal's import names, so VS Code gives completions, hovers and go to definition on `components:*`,
+`utilities:*` and `@portal/runtime` imports:
+
+- `tsconfig.json` at the root, one line: `"extends": "./.forge/types/tsconfig.base.json"`. Written only when the
+  workspace has none; add your own options to it. A `tsconfig.json` (or `jsconfig.json`) of your own is never
+  changed: rpforge warns and names the `extends` line to add.
+- `.forge/types/`: the base config (the instance compiler's options, `paths` for `components:<ns>/<key>` →
+  `components/@<ns>/<key>/main.tsx`, then `.forge/deps/`), the host's `portal-runtime.d.ts` and `host-kit.d.ts`, the
+  React types and the libraries the kit re-exports (TanStack Query, Table, Virtual, dnd-kit), and `stubs.d.ts`
+  (anything else is `any`).
+- `.forge/deps/@<ns>/<key>/`: read-only copies of the records your components import but the workspace doesn't hold
+  (`app/*`, other applications' components), two import hops deep. Refreshed on every pull and by `rpforge types`;
+  edits there are lost.
+
+After a fresh clone (`.forge/` is gitignored), run `rpforge types` once. `rpforge check --tsc` type-checks with the
+same config.
 
 ## Staying current: behind the instance, behind git
 
