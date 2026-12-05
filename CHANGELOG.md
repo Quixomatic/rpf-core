@@ -16,6 +16,12 @@ every release round gives all of them the same version.
   stub, which is an error (TS2709, "Cannot use namespace as a type") inside the copies. On SalesWon: 33 records (2 at
   hop 3), no TS2709 left. `typeOnlySpecifiers()` is exported. Test: `test/types.ts`.
 
+- The agent browser (`rpf dev` tools, `rpf refs compare`, MCP `dev_*` / `ref_compare`) no longer fails to start
+  right after the previous one closed. Closing now waits until the browser process is gone (killed after 2 s), and a
+  launch whose browser exits at once (the profile still locked by the one before) is retried until the 20 s deadline.
+  This was the flaky rpf-cli test "refs compare: text output leads with the source" (Publish run 47409561843: the
+  second command's browser quit in 0.3 s). `test/dev-close.ts` waits for the closed streams instead of a fixed 200 ms.
+
 ## 1.0.4 (2026-12-04)
 
 - Workspace editor types (`workspace/types.ts`): VS Code's TypeScript now understands React Portal's import names in

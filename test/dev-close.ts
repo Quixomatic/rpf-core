@@ -155,7 +155,9 @@ const closed = await Promise.race([
 ]);
 const ms = Date.now() - t0;
 ok(`close() resolves with connections open (${ms} ms)`, closed, { ms });
-await new Promise((r) => setTimeout(r, 200));
+// The ends travel over sockets: wait for them (5 s) rather than a fixed time.
+for (const end = Date.now() + 5000; !(sseEnded && ambClosed >= 1) && Date.now() < end; )
+    await new Promise((r) => setTimeout(r, 25));
 ok('the event stream was ended', sseEnded);
 ok('the proxied long poll was ended upstream too', ambClosed >= 1, { ambClosed });
 

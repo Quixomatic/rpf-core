@@ -257,6 +257,23 @@ export interface AgentBrowser {
 }
 
 /**
+ * Waits until a child process has exited.
+ * @param p the process
+ * @param ms the longest wait
+ * @returns true when it exited in time
+ */
+function exited(p: ChildProcess, ms: number): Promise<boolean> {
+    if (p.exitCode !== null || p.signalCode !== null) return Promise.resolve(true);
+    return new Promise((done) => {
+        const t = setTimeout(() => done(false), ms);
+        p.once('exit', () => {
+            clearTimeout(t);
+            done(true);
+        });
+    });
+}
+
+/**
  * Launches rpf's own browser (its profile folder, a visible window unless headless) or attaches to a running one.
  * @param o launch / attach options
  */
@@ -269,7 +286,6 @@ export async function openBrowser(o: BrowserOptions & { profileDir: string }): P
     } else {
         mkdirSync(o.profileDir, { recursive: true });
         const portFile = join(o.profileDir, 'DevToolsActivePort');
-        rmSync(portFile, { force: true });
         const args = [
             '--remote-debugging-port=0',
             `--user-data-dir=${o.profileDir}`,
@@ -279,21 +295,28 @@ export async function openBrowser(o: BrowserOptions & { profileDir: string }): P
             'about:blank',
         ];
         if (o.headless) args.unshift('--headless=new', '--hide-scrollbars');
-        proc = spawn(findBrowser(), args, { stdio: 'ignore' });
-        // Chrome writes the port it picked into the profile folder.
+        // Chrome writes the port it picked into the profile folder. A Chrome that exits at once usually found the
+        // profile still locked by the previous one (closing, or killed a moment ago): it hands over and quits. Wait
+        // and launch again until the overall deadline instead of failing on the first try.
         const end = Date.now() + 20000;
         let port = '';
         while (!port && Date.now() < end) {
-            await new Promise((r) => setTimeout(r, 100));
-            try {
-                if (existsSync(portFile)) port = readFileSync(portFile, 'utf8').split(/\r?\n/)[0].trim();
-            } catch {
-                // Windows: Chrome still holds the file it is writing (EBUSY); read it on the next round.
+            rmSync(portFile, { force: true });
+            const p = spawn(findBrowser(), args, { stdio: 'ignore' });
+            proc = p;
+            while (!port && Date.now() < end) {
+                await new Promise((r) => setTimeout(r, 100));
+                try {
+                    if (existsSync(portFile)) port = readFileSync(portFile, 'utf8').split(/\r?\n/)[0].trim();
+                } catch {
+                    // Windows: Chrome still holds the file it is writing (EBUSY); read it on the next round.
+                }
+                if (p.exitCode !== null) break;
             }
-            if (proc.exitCode !== null) break;
+            if (!port && p.exitCode !== null) await new Promise((r) => setTimeout(r, 500));
         }
-        if (!port) {
-            proc.kill();
+        if (!port || !proc) {
+            if (proc) proc.kill();
             throw new Error('The browser did not start (no DevTools port)');
         }
         const v: any = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
@@ -312,9 +335,14 @@ export async function openBrowser(o: BrowserOptions & { profileDir: string }): P
         async close() {
             if (launched) await cdp.send('Browser.close').catch(() => {});
             cdp.close();
+            // Wait for the process to be gone (killed after 2 s), so the profile is free for the next launch, from
+            // this process or the next command.
             if (proc) {
                 const p = proc;
-                setTimeout(() => p.exitCode === null && p.kill(), 2000).unref();
+                if (!(await exited(p, 2000))) {
+                    p.kill();
+                    await exited(p, 3000);
+                }
             }
         },
     };
