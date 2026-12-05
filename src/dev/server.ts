@@ -44,6 +44,7 @@ import {
 import { forgeFetch } from '#src/transport.ts';
 import { Staging, type StageError } from './staging.ts';
 import { WireIds, wireId } from './wire-ids.ts';
+import type { DevPhase } from './phase.ts';
 
 /**
  * `rpf dev`'s local server (.plans/rpf-dev-and-forge.md §3, §6, §9): serves the clean-room dev host, the
@@ -78,6 +79,11 @@ export interface DevServerOptions {
      * read-only refusal. The request waits (parked) until the promise settles. Unset: read-only browsers never write.
      */
     onBrowserWrite?: (write: BrowserWrite) => Promise<boolean | null>;
+    /**
+     * Startup progress (phase.ts): called as the server reads the workspace, signs in, reads the user and theme,
+     * compiles (once per compiled component) and opens its port, so Forge's Preview can say what it waits for.
+     */
+    onPhase?: (phase: DevPhase) => void;
 }
 
 /** A write a read-only browser attempted (what Forge's approval row shows). */
@@ -243,6 +249,15 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         return s;
     }
 
+    /** Reports a startup phase (a throwing listener never stops the boot). */
+    const phase = (p: DevPhase) => {
+        try {
+            o.onPhase?.(p);
+        } catch {
+            // the listener's problem
+        }
+    };
+    phase({ step: 'structure' });
     let structure: Structure = stageMode ? await stageStructureNow() : await readStructure(o.dir, ids);
     // Server scripts that aren't on the instance (changed or new) run staged (D5, §8).
     const staging = new Staging({
@@ -255,6 +270,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
     });
     o.log(`structure: ${structure.pages.length} pages, ${structure.components.size} components named`);
 
+    phase({ step: 'session' });
     const session: DevSession = await mintSession(o.config, o.client.auth, structure.slug);
     o.log(
         session.mode === 'session'
@@ -318,6 +334,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
     const onInstance = !!(inst && inst.portal && inst.portal.id);
     let user: DevUser | null = null;
     let runtime = { onloadV2: true, documentTitle: true };
+    phase({ step: 'user' });
     const boot = onInstance
         ? await upstreamJson(`/api/x_312987_portal/rp/portals/${encodeURIComponent(structure.slug)}/bootstrap`)
         : null;
@@ -459,10 +476,22 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
     }
 
     /** Compiles the given components and, transitively, every record import they name (8 at a time). */
-    async function compileClosure(start: Iterable<string>, force = false): Promise<string[]> {
+    /**
+     * Compiles the components (and what they import) that aren't compiled yet, 8 at a time.
+     * @param start the component uids to start from
+     * @param force recompile ones already compiled
+     * @param progress called after each compiled component with the count so far and the components known so far
+     * @returns the uids compiled
+     */
+    async function compileClosure(
+        start: Iterable<string>,
+        force = false,
+        progress?: (done: number, total: number) => void
+    ): Promise<string[]> {
         const queue = Array.from(start);
         const seen = new Set<string>();
         const done: string[] = [];
+        let finished = 0;
         const worker = async () => {
             while (queue.length) {
                 const uid = queue.shift() as string;
@@ -474,6 +503,9 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     done.push(uid);
                 }
                 if (r) for (const d of r.records) queue.push(d.replace(/^(components|utilities):/, ''));
+                finished++;
+                // Known so far: everything taken (finished or in flight) plus what waits in the queue.
+                if (progress) progress(finished, seen.size + new Set(queue.filter((q) => !seen.has(q))).size);
             }
         };
         await Promise.all(Array.from({ length: 8 }, worker));
@@ -500,7 +532,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         return sheet.add(all);
     }
 
-    await compileClosure(structure.components);
+    phase({ step: 'compile', done: 0, total: structure.components.size });
+    await compileClosure(structure.components, false, (done, total) => phase({ step: 'compile', done, total }));
     await feedSheet();
     o.log(
         `compiled ${compiled.size} components in ${Date.now() - t0} ms total (${missing.size} missing); sheet ${(
@@ -1379,6 +1412,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             else res.end();
         }
     });
+    phase({ step: 'listen' });
     await new Promise<void>((r) => server.listen(port, '127.0.0.1', () => r()));
 
     function statsJson(): Record<string, unknown> {

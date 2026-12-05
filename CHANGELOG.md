@@ -15,6 +15,11 @@ every release round gives all of them the same version.
   `oneOf` titles and `x-enum-labels`. Existing components such as `tfp/process-shell` use it. Test:
   `test/component-workspace.ts`.
 
+- `dev/phase.ts` (new, pure): the dev server's startup phases (reading the workspace, signing in, the user and
+  theme, compiling with done/total counts, opening the port), `devPhaseLabel()` ("Compiling components (3/12)…"),
+  `devPhaseProgress()` and `DEV_READY_MESSAGE`. `startDevServer({ onPhase })` reports them as it boots, once per
+  compiled component during the compile. Test: `test/dev-phase.ts`.
+
 ## 1.0.5 (2026-12-05)
 
 - Synced `types/host-kit.d.ts` (React Portal 1.88.2): `utilities:dnd-kit` declares its exports (`@dnd-kit/core`,
