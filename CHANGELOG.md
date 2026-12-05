@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.5 (unreleased)
+## 1.0.5 (2026-12-05)
 
 - Synced `types/host-kit.d.ts` (React Portal 1.88.2): `utilities:dnd-kit` declares its exports (`@dnd-kit/core`,
   `@dnd-kit/sortable`, `CSS` and `useCombinedRefs` from `@dnd-kit/utilities`); `Input`, `Textarea`, `Label`,
