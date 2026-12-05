@@ -22,6 +22,13 @@ every release round gives all of them the same version.
   This was the flaky rpf-cli test "refs compare: text output leads with the source" (Publish run 47409561843: the
   second command's browser quit in 0.3 s). `test/dev-close.ts` waits for the closed streams instead of a fixed 200 ms.
 
+- `workspace/import-targets.ts` (new, pure): where an import of component code points in a workspace, the compiler's
+  and the editor config's rules as data. Relative files (the compiler's extensions, then `index.*`),
+  `components:` / `utilities:<ns>/<key>` (the workspace folder, then `.forge/deps`), the host kit and
+  `@portal/runtime` (their `declare module` line in `.forge/types`). `importTargets()`, `declareModuleLine()`,
+  `specifierAt()` (the specifier under a column of a line). The base config's record `paths` come from its
+  `RECORD_TARGETS`. Used by Forge's Ctrl/Cmd+click. Test: `test/types.ts`.
+
 ## 1.0.4 (2026-12-04)
 
 - Workspace editor types (`workspace/types.ts`): VS Code's TypeScript now understands React Portal's import names in

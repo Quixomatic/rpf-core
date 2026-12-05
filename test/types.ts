@@ -35,6 +35,7 @@ import {
 } from '#src/workspace/types.ts';
 import { LOCAL_ONLY } from '#src/workspace/layout.ts';
 import { tscCheck } from '#src/workspace/check.ts';
+import { declareModuleLine, importTargets, specifierAt } from '#src/workspace/import-targets.ts';
 
 let failures = 0;
 
@@ -197,6 +198,46 @@ try {
             !isTypePackageFile('/x/@types/react/README.md')
     );
 
+    /* ---------- import targets (Forge's Ctrl/Cmd+click) ---------- */
+    const from = 'components/@acme/card/lib/row.tsx';
+    ok(
+        'importTargets: relative, with the compiler extensions and index files',
+        importTargets(from, '../util').candidates.slice(0, 3).join() ===
+            'components/@acme/card/util,components/@acme/card/util.tsx,components/@acme/card/util.ts' &&
+            importTargets(from, '../util').candidates.includes('components/@acme/card/util/index.tsx')
+    );
+    ok(
+        'importTargets: a relative path out of the workspace has none',
+        importTargets('a.tsx', '../../x').candidates.length === 0
+    );
+    ok(
+        'importTargets: a record → the workspace folder, then .forge/deps',
+        importTargets(from, 'utilities:app/field').candidates.join() ===
+            'components/@app/field/main.tsx,.forge/deps/@app/field/main.tsx'
+    );
+    const kit = importTargets(from, 'components:button');
+    ok(
+        'importTargets: the kit and the runtime → their declare module',
+        kit.candidates[0] === '.forge/types/host-kit.d.ts' &&
+            kit.declares === 'components:button' &&
+            importTargets(from, '@portal/runtime').declares === '@portal/runtime' &&
+            importTargets(from, 'react').candidates.length === 0
+    );
+    ok(
+        'declareModuleLine',
+        declareModuleLine("// x\ndeclare module 'components:button' {\n}\n", 'components:button') === 2 &&
+            declareModuleLine('', 'x') === 0
+    );
+    const line = "import { Field, cx } from 'components:app/field';";
+    ok(
+        'specifierAt: inside the quotes only',
+        specifierAt(line, line.indexOf('app/field')) === 'components:app/field' &&
+            specifierAt(line, line.indexOf("'")) === 'components:app/field' &&
+            specifierAt(line, line.indexOf('Field')) === '' &&
+            specifierAt("const m = await import('./lazy');", 26) === './lazy' &&
+            specifierAt("import './styles.css';", 10) === './styles.css'
+    );
+
     /* ---------- local types ---------- */
     const ws = join(root, 'ws');
     component(ws, 'acme/widget', LOCAL_MAIN);
@@ -262,7 +303,7 @@ try {
     const paths = base.compilerOptions.paths;
     ok(
         'paths: components:* → the workspace, then .forge/deps; no @app/* mapping',
-        JSON.stringify(paths['components:*']) === '["../../components/@*/main.tsx","../deps/@*/main.tsx"]' &&
+        JSON.stringify(paths['components:*']) === '["../../components/@*/main.tsx","../../.forge/deps/@*/main.tsx"]' &&
             JSON.stringify(paths['utilities:*']) === JSON.stringify(paths['components:*']) &&
             !JSON.stringify(paths).includes('@app'),
         paths

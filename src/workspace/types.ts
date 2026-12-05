@@ -18,6 +18,7 @@ import type { ForgeClient } from '#src/client.ts';
 import { RECORD_IMPORT_RE } from '#src/create/component-id.ts';
 import { ensureForgeDir, FORGE_DIR, roots } from './layout.ts';
 import { localComponentIds } from './tracked.ts';
+import { RECORD_TARGETS } from './import-targets.ts';
 import { workspaceDir } from './status.ts';
 
 /**
@@ -221,7 +222,8 @@ export function copyTypePackage(src: string, dest: string): void {
  * @returns the config object
  */
 export function baseConfig(): Record<string, unknown> {
-    const record = ['../../components/@*/main.tsx', '../deps/@*/main.tsx'];
+    // RECORD_TARGETS (import-targets.ts) from this file's folder, .forge/types: one rule for the editor and Forge.
+    const record = RECORD_TARGETS.map((t) => '../../' + t);
     return {
         compilerOptions: {
             target: 'ES2022',
