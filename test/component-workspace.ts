@@ -426,7 +426,7 @@ try {
         {
             properties: {
                 title: { type: 'string', title: 'Title', default: 'Hi' },
-                size: { type: 'string', enum: ['sm', 'lg'] },
+                size: { type: 'string', enum: ['sm', 'lg'], enumNames: ['Small', 'Large'] },
                 count: { type: 'integer', minimum: 1 },
                 show: { type: 'boolean' },
                 tags: { type: 'array', items: { type: 'string' } },
@@ -448,6 +448,7 @@ try {
         fields.map((x) => x.kind)
     );
     ok('oneOf labels', fields[6].choices.map((c) => c.label).join() === 'Alpha,Beta');
+    ok('enumNames labels', fields[1].choices.map((c) => c.label).join() === 'Small,Large');
     ok('integer parse', parseFieldValue(fields[2], '3.7') === 3);
     ok('list parse', JSON.stringify(parseFieldValue(fields[4], 'a, b,,c')) === '["a","b","c"]');
     ok('empty clears', parseFieldValue(fields[0], '') === undefined);

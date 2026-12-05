@@ -3,6 +3,18 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.6 (unreleased)
+
+- `annotations/channel.ts` (new, pure): the preview annotation message channel shared by Forge, the component
+  stage and the dev host page. Every message carries a per-session nonce (`annotateNonce()`, 128 random bits);
+  `acceptAnnotateMessage()` takes a message only while a session is on, from the expected window, at the expected
+  origin, with that nonce; `acceptAnnotateStart()` opens a session only from the parent window at a loopback origin
+  (or the page's own, for the stage relay). Closes the security audit's T1 (2026-12-04): any script on the dev origin
+  could post a `submit` and send a chat turn as the user. Test: `test/annotations.ts`.
+- The stage's options form reads `enumNames` (the react-jsonschema-form convention) as select labels, after
+  `oneOf` titles and `x-enum-labels`. Existing components such as `tfp/process-shell` use it. Test:
+  `test/component-workspace.ts`.
+
 ## 1.0.5 (2026-12-05)
 
 - Synced `types/host-kit.d.ts` (React Portal 1.88.2): `utilities:dnd-kit` declares its exports (`@dnd-kit/core`,

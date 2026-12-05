@@ -3,7 +3,8 @@
  * isPreviewAnnotationPayload / normalizeElementContextSelection), the chip label and target summary, the record
  * text with the portal component and placement, the message markers and the one `<forge_context>` envelope (merged
  * with one already there, tags escaped), the bubble's split, the crop rectangle, the workspace store, and the crop
- * itself in a real headless browser (elements found again by selector inside a shadow root; skipped without Chrome).
+ * itself in a real headless browser (elements found again by selector inside a shadow root; skipped without Chrome),
+ * and the message channel between Forge, the stage and the page (nonce, origin, window, session).
  *
  *   bun run test/annotations.ts
  */
@@ -24,6 +25,14 @@ import {
     withAnnotations,
     type Annotation,
 } from '#src/annotations/annotation.ts';
+import {
+    ANNOTATE_MESSAGE,
+    ANNOTATE_NONCE,
+    acceptAnnotateMessage,
+    acceptAnnotateStart,
+    annotateNonce,
+    isLoopbackOrigin,
+} from '#src/annotations/channel.ts';
 import { annotationFile, listAnnotations, readAnnotation, saveAnnotation } from '#src/annotations/store.ts';
 import { cropAnnotation } from '#src/annotations/shot.ts';
 import { decodePng } from '#src/compare/image.ts';
@@ -292,6 +301,95 @@ ok(
     'crop: off screen gives null',
     annotationCrop([{ x: 0, y: 2000, width: 30, height: 40 }], { width: 1440, height: 900 }) === null
 );
+
+/* ---------------- the message channel (nonce, origin, session) ---------------- */
+{
+    const nonce = annotateNonce();
+    ok('channel: a nonce is 32 hex characters', ANNOTATE_NONCE.test(nonce), nonce);
+    ok('channel: two nonces differ', annotateNonce() !== nonce);
+    ok('channel: the nonce comes from the random source', annotateNonce((b) => b.fill(0xab)) === 'ab'.repeat(16));
+    ok(
+        'channel: loopback origins',
+        ['http://127.0.0.1:5173', 'http://localhost:3000', 'https://localhost', 'http://[::1]:8080'].every(
+            isLoopbackOrigin
+        )
+    );
+    ok(
+        'channel: other origins are not loopback',
+        !['https://evil.example', 'null', '', 'file://', 'http://127.0.0.2:1', 'http://localhost.evil.com'].some(
+            isLoopbackOrigin
+        )
+    );
+    const forge = { name: 'forge' };
+    const frame = { name: 'frame' };
+    const origin = 'http://127.0.0.1:4100';
+    const gate = { origin, source: frame, nonce };
+    const msg = (data: Record<string, unknown>, o = origin, source: unknown = frame) => ({
+        origin: o,
+        source,
+        data: { type: ANNOTATE_MESSAGE, nonce, ...data },
+    });
+    const submit = acceptAnnotateMessage(msg({ op: 'submit', submission: 'send', annotation: { x: 1 } }), gate);
+    ok(
+        'channel: a submit of the session is accepted',
+        submit?.op === 'submit' && submit.submission === 'send' && (submit.annotation as any)?.x === 1,
+        submit
+    );
+    ok(
+        'channel: nothing is accepted while no session is on',
+        acceptAnnotateMessage(msg({ op: 'submit' }), { ...gate, nonce: null }) === null
+    );
+    ok(
+        'channel: a wrong nonce is refused',
+        acceptAnnotateMessage(msg({ op: 'submit', nonce: annotateNonce() }), gate) === null
+    );
+    ok(
+        'channel: a missing nonce is refused',
+        acceptAnnotateMessage(msg({ op: 'submit', nonce: undefined }), gate) === null
+    );
+    ok(
+        'channel: another origin is refused',
+        acceptAnnotateMessage(msg({ op: 'submit' }, 'http://127.0.0.1:9999'), gate) === null
+    );
+    ok(
+        'channel: another window is refused',
+        acceptAnnotateMessage(msg({ op: 'submit' }, origin, forge), gate) === null
+    );
+    ok('channel: an unknown op is refused', acceptAnnotateMessage(msg({ op: 'eval' }), gate) === null);
+    ok(
+        'channel: a submit defaults to attach',
+        acceptAnnotateMessage(msg({ op: 'submit', submission: 'whatever' }), gate)?.submission === 'attach'
+    );
+    ok(
+        'channel: state carries a boolean',
+        acceptAnnotateMessage(msg({ op: 'state', active: 'yes' }), gate)?.active === false &&
+            acceptAnnotateMessage(msg({ op: 'state', active: true }), gate)?.active === true
+    );
+    // A start opens a session: from the parent, at a loopback origin or the page's own (the stage relaying).
+    const own = 'http://127.0.0.1:4200';
+    const start = acceptAnnotateStart(msg({ op: 'start', send: true }, origin, forge), forge, own);
+    ok('channel: a start from the parent at a loopback origin', start?.op === 'start' && start.send === true, start);
+    ok(
+        "channel: a start from the page's own origin (the stage relay)",
+        acceptAnnotateStart(msg({ op: 'start' }, own, forge), forge, own)?.send === false
+    );
+    ok(
+        'channel: a start from a remote origin is refused',
+        acceptAnnotateStart(msg({ op: 'start' }, 'https://evil.example', forge), forge, own) === null
+    );
+    ok(
+        'channel: a start from another window is refused',
+        acceptAnnotateStart(msg({ op: 'start' }, origin, frame), forge, own) === null
+    );
+    ok(
+        'channel: only start opens a session',
+        acceptAnnotateStart(msg({ op: 'submit' }, origin, forge), forge, own) === null
+    );
+    ok(
+        'channel: a start without a nonce is refused',
+        acceptAnnotateStart(msg({ op: 'start', nonce: 'short' }, origin, forge), forge, own) === null
+    );
+}
 
 /* ---------------- the store ---------------- */
 const TMP = mkdtempSync(join(tmpdir(), 'forge-annotations-'));

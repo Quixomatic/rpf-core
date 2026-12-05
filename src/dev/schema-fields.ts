@@ -53,7 +53,10 @@ export function stageFields(schema: unknown, defaults: Record<string, unknown> =
                     ? p.oneOf.map((o: any) => String(o.title ?? o.const))
                     : Array.isArray(p['x-enum-labels'])
                       ? p['x-enum-labels'].map(String)
-                      : [];
+                      : // enumNames: the react-jsonschema-form convention, used by existing components' schemas.
+                        Array.isArray(p.enumNames)
+                        ? p.enumNames.map(String)
+                        : [];
             let kind: FieldKind = 'json';
             if (enumValues) kind = 'select';
             else if (type === 'boolean') kind = 'boolean';
