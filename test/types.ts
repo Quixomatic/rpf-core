@@ -21,7 +21,6 @@ import ts from 'typescript';
 import {
     BASE_CONFIG,
     DEPS_DIR,
-    dndKitUndeclared,
     isTypePackageFile,
     readDepsIndex,
     recordSpecifiers,
@@ -29,6 +28,7 @@ import {
     ROOT_CONFIG_TEXT,
     tscConfigFor,
     typesStatus,
+    typeOnlySpecifiers,
     workspaceImports,
     workspaceTypes,
     writeLocalTypes,
@@ -138,15 +138,24 @@ const DEPS = {
         },
         { path: '../escape.tsx', content: 'nope' },
     ],
-    // Hop 2: its import of acme/dep-c is a third hop, never copied.
+    // Hop 2: its value import of acme/dep-c is a third hop, never copied; its type-only import of acme/dep-t is (hop 3).
     'acme/dep-b': [
         {
             path: 'main.tsx',
             content:
-                "import { c } from 'utilities:acme/dep-c';\n\nexport function b(s: string): string {\n    return c(s);\n}\n",
+                "import { c } from 'utilities:acme/dep-c';\nimport type { Text } from 'utilities:acme/dep-t';\n\nexport function b(s: Text): string {\n    return c(s);\n}\n",
         },
     ],
     'acme/dep-c': [{ path: 'main.tsx', content: 'export const c = (s: string) => s;\n' }],
+    // Hop 3 (types only): its own import is a fourth hop, never copied (a value import: any, no error).
+    'acme/dep-t': [
+        {
+            path: 'main.tsx',
+            content:
+                "import { u } from 'utilities:acme/dep-u';\n\nexport type Text = string;\nexport const pair = (t: Text) => [t, u];\n",
+        },
+    ],
+    'acme/dep-u': [{ path: 'main.tsx', content: 'export const u = 1;\n' }],
 };
 
 const root = mkdtempSync(join(tmpdir(), 'rpf-types-'));
@@ -166,16 +175,17 @@ try {
         ].join('\n')
     );
     ok(
+        'typeOnlySpecifiers: import type and export type only',
+        typeOnlySpecifiers(
+            "import type { A } from 'components:acme/a';\nexport type { B } from 'utilities:acme/b';\nimport { c } from 'components:acme/c';\nimport { type D } from 'components:acme/d';\n"
+        ).join() === 'acme/a,acme/b'
+    );
+    ok(
         'recordSpecifiers: every form, records only, once each',
         specs.join() === 'acme/a,acme/b,acme/c,acme/d,x_saw_crm/g-h',
         specs
     );
 
-    ok(
-        'dndKitUndeclared: an import-only block needs kit-libs.d.ts, an exporting one does not',
-        dndKitUndeclared("declare module 'utilities:dnd-kit' {\n    import type { A } from 'react';\n}\n") &&
-            !dndKitUndeclared("declare module 'utilities:dnd-kit' {\n    export * from '@dnd-kit/core';\n}\n")
-    );
     ok(
         'isTypePackageFile: modern declarations, package.json and LICENSE; no .d.cts, legacy builds or sources',
         isTypePackageFile('/x/@tanstack/query-core/build/modern/index.d.ts') &&
@@ -235,9 +245,8 @@ try {
         first.packages
     );
     ok(
-        'kit-libs.d.ts follows host-kit.d.ts (utilities:dnd-kit without exports today)',
-        existsSync(join(ws, '.forge/types/kit-libs.d.ts')) ===
-            dndKitUndeclared(readFileSync(join(ws, '.forge/types/host-kit.d.ts'), 'utf8'))
+        'no kit-libs.d.ts (host-kit.d.ts declares utilities:dnd-kit)',
+        !existsSync(join(ws, '.forge/types/kit-libs.d.ts'))
     );
     ok(
         'only declarations, package.json and licenses copied',
@@ -271,7 +280,9 @@ try {
     const own = join(root, 'own');
     component(own, 'acme/x', 'export default function X() {\n    return null;\n}\n');
     put(own, 'tsconfig.json', '{ "compilerOptions": { "strict": true } }\n');
+    put(own, '.forge/types/kit-libs.d.ts', "declare module 'utilities:dnd-kit' {}");
     const o1 = writeLocalTypes(own);
+    ok('the 1.0.4 kit-libs.d.ts shim is removed', !existsSync(join(own, '.forge/types/kit-libs.d.ts')));
     ok(
         'own tsconfig.json left alone, with a warning',
         o1.tsconfig === 'own' &&
@@ -328,8 +339,11 @@ try {
     const f1 = fakeSource({ ...DEPS, 'acme/dep-a': [...DEPS['acme/dep-a'], { path: 'old-only.ts', content: '' }] });
     const d1 = await refreshDeps(f1.client, ws);
     ok(
-        'two hops: dep-a and dep-b copied, dep-c (third hop) not',
-        d1.records === 2 && !f1.asked.includes('acme/dep-c'),
+        'two hops, then types only: dep-a, dep-b and dep-t copied; dep-c (value, hop 3) and dep-u (hop 4) not',
+        d1.records === 3 &&
+            f1.asked.includes('acme/dep-t') &&
+            !f1.asked.includes('acme/dep-c') &&
+            !f1.asked.includes('acme/dep-u'),
         { d1, asked: f1.asked }
     );
     ok('own components are never fetched', !f1.asked.includes('acme/shared'), f1.asked);
@@ -348,6 +362,7 @@ try {
         'index: hops, revision, files',
         idx.records['acme/dep-a'].hop === 1 &&
             idx.records['acme/dep-b'].hop === 2 &&
+            idx.records['acme/dep-t'].hop === 3 &&
             idx.records['acme/dep-a'].revision === '7',
         idx
     );
@@ -360,7 +375,7 @@ try {
     );
     const f2 = fakeSource(DEPS);
     const d2 = await refreshDeps(f2.client, ws);
-    ok('refresh: missing record reported', d2.missing.join() === 'acme/gone' && d2.records === 2, d2);
+    ok('refresh: missing record reported', d2.missing.join() === 'acme/gone' && d2.records === 3, d2);
     ok('refresh: files of the old set are gone', !existsSync(join(ws, DEPS_DIR, '@acme/dep-a/old-only.ts')));
     rmSync(join(ws, 'components/@acme/widget/extra.ts'));
 

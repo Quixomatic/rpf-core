@@ -1019,6 +1019,10 @@ declare module 'components:select' {
 
     export interface SelectValueProps extends RpHostAttributes {
         className?: string;
+        /** The selected value's label, or a function that formats the value (`(value) => …`). */
+        children?: ReactNode | ((value: any) => ReactNode);
+        /** Shown while nothing is selected (overridden by children, or by a null item's label in `items`). */
+        placeholder?: ReactNode;
     }
     export function SelectValue(props: SelectValueProps): ReactElement;
 }
@@ -3590,11 +3594,13 @@ declare module 'components:slider' {
  * components:input: shadcn's Input (base-nova) on Base UI Input. Props are the input element's.
  */
 declare module 'components:input' {
-    import type { ReactElement, InputHTMLAttributes } from 'react';
+    import type { ReactElement, InputHTMLAttributes, Ref } from 'react';
 
     export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
         className?: string;
         type?: string;
+        /** The input element (React 19: a plain prop, passed through). */
+        ref?: Ref<HTMLInputElement>;
     }
     export function Input(props: InputProps): ReactElement;
 }
@@ -3605,10 +3611,12 @@ declare module 'components:input' {
  * components:label: shadcn's Label (base-nova): a <label>. Dims with a disabled peer or group.
  */
 declare module 'components:label' {
-    import type { ReactElement, LabelHTMLAttributes } from 'react';
+    import type { ReactElement, LabelHTMLAttributes, Ref } from 'react';
 
     export interface LabelProps extends LabelHTMLAttributes<HTMLLabelElement> {
         className?: string;
+        /** The label element (React 19: a plain prop, passed through). */
+        ref?: Ref<HTMLLabelElement>;
     }
     export function Label(props: LabelProps): ReactElement;
 }
@@ -3619,10 +3627,12 @@ declare module 'components:label' {
  * components:textarea: shadcn's Textarea (base-nova). It grows with its content (field-sizing: content).
  */
 declare module 'components:textarea' {
-    import type { ReactElement, TextareaHTMLAttributes } from 'react';
+    import type { ReactElement, TextareaHTMLAttributes, Ref } from 'react';
 
     export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
         className?: string;
+        /** The textarea element (React 19: a plain prop, passed through). */
+        ref?: Ref<HTMLTextAreaElement>;
     }
     export function Textarea(props: TextareaProps): ReactElement;
 }
@@ -3639,7 +3649,7 @@ declare module 'components:textarea' {
  * </InputGroup>
  */
 declare module 'components:input-group' {
-    import type { ReactElement, InputHTMLAttributes, TextareaHTMLAttributes } from 'react';
+    import type { ReactElement, InputHTMLAttributes, TextareaHTMLAttributes, Ref } from 'react';
 
     export interface InputGroupProps extends RpHostAttributes {
         className?: string;
@@ -3672,11 +3682,15 @@ declare module 'components:input-group' {
 
     export interface InputGroupInputProps extends InputHTMLAttributes<HTMLInputElement> {
         className?: string;
+        /** The input element (React 19: a plain prop, passed through). */
+        ref?: Ref<HTMLInputElement>;
     }
     export function InputGroupInput(props: InputGroupInputProps): ReactElement;
 
     export interface InputGroupTextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
         className?: string;
+        /** The textarea element (React 19: a plain prop, passed through). */
+        ref?: Ref<HTMLTextAreaElement>;
     }
     export function InputGroupTextarea(props: InputGroupTextareaProps): ReactElement;
 }
@@ -4243,7 +4257,9 @@ declare module 'utilities:cn' {
  * draggables, or their aria-describedby ids don't resolve.
  */
 declare module 'utilities:dnd-kit' {
-    import type { ReactNode, ReactElement, CSSProperties, HTMLAttributes, ComponentType } from 'react';
+    export * from '@dnd-kit/core';
+    export * from '@dnd-kit/sortable';
+    export { CSS, useCombinedRefs } from '@dnd-kit/utilities';
 }
 
 /** TanStack Query 5, the host's copy: hooks share the page's QueryClient (import { useQuery } from 'utilities:react-query'). */

@@ -45,8 +45,8 @@ React Portal's import names, so VS Code gives completions, hovers and go to defi
   React types and the libraries the kit re-exports (TanStack Query, Table, Virtual, dnd-kit), and `stubs.d.ts`
   (anything else is `any`).
 - `.forge/deps/@<ns>/<key>/`: read-only copies of the records your components import but the workspace doesn't hold
-  (`app/*`, other applications' components), two import hops deep. Refreshed on every pull and by `rpforge types`;
-  edits there are lost.
+  (`app/*`, other applications' components), two import hops deep (three for type-only imports). Refreshed on every
+  pull and by `rpforge types`; edits there are lost.
 
 After a fresh clone (`.forge/` is gitignored), run `rpforge types` once. `rpforge check --tsc` type-checks with the
 same config.

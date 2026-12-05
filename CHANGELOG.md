@@ -3,6 +3,19 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.5 (unreleased)
+
+- Synced `types/host-kit.d.ts` (React Portal 1.88.2): `utilities:dnd-kit` declares its exports (`@dnd-kit/core`,
+  `@dnd-kit/sortable`, `CSS` and `useCombinedRefs` from `@dnd-kit/utilities`); `Input`, `Textarea`, `Label`,
+  `InputGroupInput` and `InputGroupTextarea` take `ref`; `SelectValue` takes a render function as children and a
+  `placeholder`. The `.forge/types/kit-libs.d.ts` shim of 1.0.4 is gone (its code too): a refresh deletes a leftover
+  copy, which would now export `CSS` twice.
+
+- `.forge/deps` follows type-only imports (`import type` / `export type … from`) one hop further than value imports
+  (`TYPE_HOPS` = 3, the same 150-record cap): a type imported from a record past the second hop came from the `any`
+  stub, which is an error (TS2709, "Cannot use namespace as a type") inside the copies. On SalesWon: 33 records (2 at
+  hop 3), no TS2709 left. `typeOnlySpecifiers()` is exported. Test: `test/types.ts`.
+
 ## 1.0.4 (2026-12-04)
 
 - Workspace editor types (`workspace/types.ts`): VS Code's TypeScript now understands React Portal's import names in
