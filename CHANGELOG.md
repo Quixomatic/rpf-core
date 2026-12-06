@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.8 (unreleased)
+## 1.0.8 (2026-12-06)
 - `dev/guard.ts` (new, pure): the `rpf dev` proxy guards, closing the security audit's T2, T3 and T4 (2026-12-04).
   Test: `test/dev-guard.ts` (as functions and through a dev server against a fake instance, under Bun and Node).
   - T2: an instance response the browser could render as a document (HTML, XHTML, SVG, any XML type, or no type)
