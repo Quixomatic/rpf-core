@@ -45,6 +45,7 @@ import { forgeFetch } from '#src/transport.ts';
 import { Staging, type StageError } from './staging.ts';
 import { WireIds, wireId } from './wire-ids.ts';
 import type { DevPhase } from './phase.ts';
+import { graphqlRequestRefusal, isDocumentType, PROXIED_DOCUMENT_CSP, readOnlyGetRefusal } from './guard.ts';
 
 /**
  * `rpf dev`'s local server (.plans/rpf-dev-and-forge.md §3, §6, §9): serves the clean-room dev host, the
@@ -804,24 +805,34 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
 
     /**
      * Read-only browsers (entered with mode=readonly: rpf's agent tools by default): reads go through, writes are
-     * refused before anything reaches the instance. Allowed besides GET / HEAD: AMB (record watch), the batched
-     * message and property reads, GraphQL queries (not mutations), and server calls that only read (initialize,
+     * refused before anything reaches the instance (guard.ts). GETs and HEADs pass only when they're reads rpf knows
+     * (readOnlyGetRefusal: a GET can write on ServiceNow, through GlideAjax, `sys_action`, processors or scripted
+     * REST). Allowed besides those: AMB (record watch), the batched message and property reads, GraphQL requests
+     * whose every operation is a query (parsed, never matched as text), and server calls that only read (initialize,
      * refresh, get). Everything else, Table API writes and `update` actions included, is a 403 rpf_read_only.
+     * @param req the request
+     * @param url the request URL (path and query)
      * @returns the refusal body, or null when the request may proceed
      */
-    async function readOnlyRefusal(req: IncomingMessage, path: string): Promise<Record<string, unknown> | null> {
+    async function readOnlyRefusal(req: IncomingMessage, url: URL): Promise<Record<string, unknown> | null> {
         if (!/(?:^|;\s*)rpf_ro=1(?:;|$)/.test(String(req.headers.cookie || ''))) return null;
+        const path = url.pathname;
         const method = String(req.method || 'GET');
-        if (method === 'GET' || method === 'HEAD') return null;
         const refuse = (why: string) => ({
             error: { status: 403, code: 'rpf_read_only', message: `rpf dev read-only browser: ${why}` },
         });
+        if (method === 'GET' || method === 'HEAD') {
+            const why = readOnlyGetRefusal(path, url.searchParams, proxied(path));
+            return why ? refuse(why) : null;
+        }
         if (path === '/amb' || path === '/__rpf/server/initialize' || path === '/__rpf/lib/refresh') return null;
         if (path === '/api/x_312987_portal/rp/messages' || path === '/api/x_312987_portal/rp/properties') return null;
         const body = await readBody(req);
         bodies.set(req, body);
-        if (path === '/api/now/graphql')
-            return /\bmutation\b/.test(body.toString('utf8')) ? refuse('GraphQL mutations are refused') : null;
+        if (path === '/api/now/graphql') {
+            const why = graphqlRequestRefusal(method, url.searchParams, body);
+            return why ? refuse(why) : null;
+        }
         if (path.startsWith('/__rpf/server/execute/')) {
             let action = '';
             try {
@@ -840,9 +851,13 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
      * The read-only check plus the optional approval hook: a write a read-only browser makes is handed to
      * `onBrowserWrite` (Forge parks it until the user answers); without the hook, or when it returns null, the
      * read-only refusal stands.
+     * @param req the request
+     * @param url the request URL (path and query)
+     * @returns the refusal body, or null when the request may proceed
      */
-    async function writeRefusal(req: IncomingMessage, path: string): Promise<Record<string, unknown> | null> {
-        const refused = await readOnlyRefusal(req, path);
+    async function writeRefusal(req: IncomingMessage, url: URL): Promise<Record<string, unknown> | null> {
+        const path = url.pathname;
+        const refused = await readOnlyRefusal(req, url);
         if (!refused || !o.onBrowserWrite) return refused;
         const body = bodies.get(req);
         let json: any = null;
@@ -888,6 +903,9 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         up.headers.forEach((v, k) => {
             if (!DROP_RES.has(k)) out[k] = v;
         });
+        // The instance's own CSP was dropped above: a document it serves (HTML, SVG, XML, or untyped) renders on this
+        // origin sandboxed, never as this origin (guard.ts, T2).
+        if (isDocumentType(up.headers.get('content-type'))) out['content-security-policy'] = PROXIED_DOCUMENT_CSP;
         const buf = Buffer.from(await up.arrayBuffer());
         stats.proxied++;
         stats.proxyMs.push(Date.now() - t);
@@ -1385,7 +1403,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     return send(res, 400, JSON.stringify({ error: String(e?.message || e) }), MIME['.json']);
                 }
             }
-            const refused = await writeRefusal(req, path);
+            const refused = await writeRefusal(req, url);
             if (refused) return send(res, 403, JSON.stringify(refused), MIME['.json']);
             if (path.startsWith('/__rpf/server/')) return await serverCall(req, res, path);
             if (path === '/__rpf/lib/refresh' && req.method === 'POST') {

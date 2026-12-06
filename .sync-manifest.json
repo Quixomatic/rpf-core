@@ -18,8 +18,8 @@
         },
         "types/host-kit.d.ts": {
             "source": "react-portal/packages/portal-host/types/host-kit.d.ts",
-            "sourceSha": "83cec91db36f05c98a11193787f6ca0d5132b8e46dc119a9e209b931cde1147a",
-            "copySha": "83cec91db36f05c98a11193787f6ca0d5132b8e46dc119a9e209b931cde1147a"
+            "sourceSha": "3033176f22e66d3c636614a336730454c2cc75d29db00ff7247a755d9408b270",
+            "copySha": "3033176f22e66d3c636614a336730454c2cc75d29db00ff7247a755d9408b270"
         },
         "types/portal-runtime.d.ts": {
             "source": "react-portal/packages/portal-host/types/portal-runtime.d.ts",

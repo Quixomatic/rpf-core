@@ -3,6 +3,29 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.8 (unreleased)
+- `dev/guard.ts` (new, pure): the `rpf dev` proxy guards, closing the security audit's T2, T3 and T4 (2026-12-04).
+  Test: `test/dev-guard.ts` (as functions and through a dev server against a fake instance, under Bun and Node).
+  - T2: an instance response the browser could render as a document (HTML, XHTML, SVG, any XML type, or no type)
+    now gets `Content-Security-Policy: sandbox; default-src 'none'` from the proxy (`isDocumentType()`,
+    `PROXIED_DOCUMENT_CSP`). The instance's own CSP is still dropped, so before this an HTML answer from a scripted
+    REST, or an SVG attachment, ran script as the dev origin with the proxied session. JSON, images, PDFs (Chrome's
+    viewer stays), scripts and styles are unchanged, and the dev host's own pages and assets keep their own headers.
+  - T3: the read-only browser's GraphQL check parses the request instead of matching `mutation` in the raw body
+    (`graphqlRequestRefusal()`, graphql-js's parser): a JSON body, single or batched, and every `?query=` URL
+    parameter (GET included). Every operation in every document must be a query; mutations and subscriptions are
+    refused, and so is anything that isn't JSON, doesn't parse or has no operation. `data_graphql`'s guard
+    (`graphqlRefusal()`) uses the same parser.
+  - T4: read-only browsers no longer trust the HTTP method. A GET or HEAD the dev server would proxy passes only
+    when it's a read rpf knows (`readOnlyGetRefusal()`, an allowlist): AMB, Table, Aggregate and Attachment API
+    reads, GraphQL queries, the UI APIs record forms read through, Service Catalog item, category and catalog reads,
+    React Portal's runtime read routes, `/sys_attachment.do?sys_id=` downloads and images. `/xmlhttp.do`
+    (GlideAjax), other scripted REST GETs, `sys_action` / `sysparm_processor` / `sysparm_ck` parameters, and paths
+    with `;`, `%2e`, `%2f`, `%5c` or a backslash (which Tomcat could route to another endpoint) are refused, as are
+    GETs of rpf's POST-only server-call routes. In Forge, a refused GET goes to the same "Browser writes" approval
+    as a refused write.
+- New dependency: `graphql` 17.1.0 (only `graphql/language/parser` is imported).
+
 ## 1.0.7 (2026-12-05)
 
 - Lockstep release with the other rpf packages (rpf-forge 1.0.7: the Build plan tab). No changes in this package.

@@ -1158,7 +1158,7 @@ declare module 'components:calendar' {
 }
 
 /**
- * Exports: `RichText` (read-only, sanitised), `sanitizeHtml`, `safeUrl`, `htmlToText`, `isHtmlEmpty`, `findUnsupportedHtml` (below)
+ * Exports: `RichText` (read-only, sanitised), `sanitizeHtml`, `safeUrl`, `openUrl`, `htmlToText`, `isHtmlEmpty`, `findUnsupportedHtml` (below)
  *
  * components:rich-text: a read-only HTML renderer and the allow-list sanitiser behind it (also used
  * by components:rich-text-editor on paste and on output). Generic: no record or field logic.
@@ -1175,8 +1175,16 @@ declare module 'components:rich-text' {
     import type { ReactNode, ReactElement, CSSProperties, HTMLAttributes, ComponentType } from 'react';
 
     /** Normalise and check a URL attribute. Returns the safe URL, or null to drop the attribute. Relative URLs are allowed; absolute ones need an allowed scheme (no javascript:, vbscript:, data: except base64 raster images in img src, file:, blob:…). */
-    /** The URL when its scheme is allowed for `kind` ('link' | 'image'), else ''. */
-    export function safeUrl(value: string, kind?: 'link' | 'image', options?: { allowData?: boolean }): string;
+    /** The URL when its scheme is allowed for `kind`, else null. 'href' (alias 'link', the default): http(s), mailto, tel, relative. 'src' (alias 'image'): http(s), relative, base64 raster data: images unless `allowDataImages: false`. */
+    export function safeUrl(
+        value: unknown,
+        kind?: 'href' | 'src' | 'link' | 'image',
+        options?: { allowDataImages?: boolean }
+    ): string | null;
+
+    /** Navigate from code (window.location.assign / window.open) only when safeUrl allows the URL as a link: http(s), mailto, tel or relative. javascript:, data:, vbscript:… do nothing. Use it for every imperative navigation to a URL that isn't a literal (record values, search hits, redirect URLs); JSX hrefs don't need it. Returns true when it navigated.
+     * @example openUrl(item.url, { newTab: true }) */
+    export function openUrl(url: string, options?: { newTab?: boolean }): boolean;
 
     /** Sanitise untrusted HTML for rendering or storing. - Tags: an allow-list (text, headings, lists, quotes, code, tables, images, links). Unknown tags are unwrapped (their text stays); script, style, iframe, object, embed, form controls, svg, math, media… are removed with their content. Comments are removed. - Attributes: an allow-list per tag. Every on* handler, class, id, style (except text-align), data-* and aria-* attribute is dropped. - URLs: href allows http(s), mailto, tel and relative URLs; img src allows http(s), relative and base64 raster data: images (`allowDataImages: false` to refuse). javascript:, vbscript:, other data:, file:, blob:… are dropped. Relative platform URLs (`sys_attachment.do?…`) become root-relative. - Links: rel="noopener noreferrer" always; target="_blank" only for absolute http(s) links (`linkTarget: 'keep'` keeps the author's target instead, `'none'` removes it). options: { allowImages?: true, allowDataImages?: true, allowTables?: true, linkTarget?: 'external'|'keep'|'none' } */
     /** Allow-list sanitizer (tags, attributes, URL schemes): the HTML RichText renders. */

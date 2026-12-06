@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ForgeClient } from '#src/client.ts';
 import { ForgeError } from '#src/errors.ts';
+import { graphqlDocumentRefusal } from '#src/dev/guard.ts';
 import { readManifest } from '#src/workspace/manifest.ts';
 import { loadCatalog, useOf } from './catalog.ts';
 import { getPattern, type PatternExample } from './patterns.ts';
@@ -576,20 +577,16 @@ export async function dataStats(
 
 /**
  * Why a GraphQL document is refused ('' when it may run): mutations and subscriptions are refused before anything is
- * sent, like the dev server's read-only browser (forge-core/src/dev/server.ts). Comments and string literals are
- * ignored (they can't make an operation); any other `mutation` or `subscription` word refuses, so the check errs
- * on the side of refusing.
+ * sent, like the dev server's read-only browser (both use dev/guard.ts). The document is parsed, so comments, strings
+ * and aliases can't hide an operation; a document that doesn't parse is refused.
  * @param query the document
  * @returns the reason, or ''
  */
 export function graphqlRefusal(query: string): string {
-    const code = String(query || '')
-        .replace(/"""[\s\S]*?"""/g, '""')
-        .replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
-        .replace(/#[^\n]*/g, '');
-    if (!code.trim()) return 'The query is empty';
-    const m = code.match(/\b(mutation|subscription)\b/);
-    return m ? `GraphQL ${m[1]}s are refused: data_graphql only runs queries (read-only)` : '';
+    const why = graphqlDocumentRefusal(query);
+    return /^GraphQL (mutation|subscription)s are refused$/.test(why)
+        ? `${why}: data_graphql only runs queries (read-only)`
+        : why;
 }
 
 /**
