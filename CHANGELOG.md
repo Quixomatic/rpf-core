@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.9 (unreleased)
+## 1.0.9 (2026-12-08)
 - Studio Library parity (React Portal `.plans/studio-library.md` P6):
   - `searchCatalog` uses the instance's synonym and phrase groups when GET /catalog sends them (`synonyms`,
     `phrases`; React Portal 1.90+, generated from its `scripts/docs-api/synonyms.json`), so `search_catalog` and
