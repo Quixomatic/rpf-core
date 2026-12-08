@@ -6,6 +6,7 @@ import { graphqlDocumentRefusal } from '#src/dev/guard.ts';
 import { readManifest } from '#src/workspace/manifest.ts';
 import { loadCatalog, useOf } from './catalog.ts';
 import { getPattern, type PatternExample } from './patterns.ts';
+import { isSampleNode, sampleCode } from './sample-jsx.ts';
 import { cut, fallbackNote, hasFeature, instanceInfo } from './instance.ts';
 import {
     isJournalField,
@@ -784,6 +785,37 @@ export async function showExample(
     };
 }
 
+/* ---------------- lookup_api: how to use it ---------------- */
+
+/** Composition examples lookup_api keeps per entry. */
+export const LOOKUP_USAGES = 3;
+
+/**
+ * The Studio Library's "how to use it" fields on lookup_api matches (React Portal 1.90+ manifests): a `sample` tree
+ * becomes `use` (the import and JSX, as the Library prints it), `usages` (composition examples from seeded records)
+ * keeps LOOKUP_USAGES, and `effects` (pure | context | read | ui | write) passes through. Older manifests have none
+ * of these and pass unchanged.
+ * @param res the /lookup answer
+ * @returns the same answer, matches rewritten
+ */
+export function withUsage(res: any): any {
+    if (!res || !Array.isArray(res.matches)) return res;
+    return {
+        ...res,
+        matches: res.matches.map((m: any) => {
+            if (!m || typeof m !== 'object') return m;
+            const out: any = { ...m };
+            if (m.sample && isSampleNode(m.sample)) {
+                const own = String(m.id || '').split('#')[0] || '';
+                out.use = sampleCode(m.sample, own);
+                delete out.sample;
+            }
+            if (Array.isArray(m.usages)) out.usages = m.usages.slice(0, LOOKUP_USAGES);
+            return out;
+        }),
+    };
+}
+
 /* ---------------- lookup_api fallback ---------------- */
 
 const COMPONENT_SYMBOL = /^(?:components:|utilities:)?([a-z][a-z0-9_-]*\/[a-z][a-z0-9-]*)(?:#.*)?$/;
@@ -800,7 +832,7 @@ export async function lookupApi(client: ForgeClient, symbol: string): Promise<Re
     let error: unknown = null;
     try {
         first = await client.get('/lookup', { symbol });
-        if (first && Array.isArray(first.matches) && first.matches.length) return first;
+        if (first && Array.isArray(first.matches) && first.matches.length) return withUsage(first);
     } catch (e) {
         error = e;
     }

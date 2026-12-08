@@ -4142,37 +4142,70 @@ declare module 'utilities:color' {
 
     /** Output formats of formatColor: 'oklch', 'hsl', 'hex', 'rgb'. */
     export const COLOR_FORMATS: Array<'oklch' | 'hsl' | 'hex' | 'rgb'>;
-    /** A culori color object for any CSS color text (or a bare v3 "h s% l%" triplet); null when it isn't one. */
+    /**
+     * A culori color object for any CSS color text (or a bare v3 "h s% l%" triplet); null when it isn't one.
+     * @effects pure
+     */
     export function parseColor(value: string): CuloriColor | null;
-    /** True when the text is a color this module can read (var(), color-mix() and keywords like transparent aren't). */
+    /**
+     * True when the text is a color this module can read (var(), color-mix() and keywords like transparent aren't).
+     * @effects pure
+     */
     export function isColor(value: string): boolean;
-    /** The OKLCH channels of a color, or null. Achromatic colors get h = 0. */
+    /**
+     * The OKLCH channels of a color, or null. Achromatic colors get h = 0.
+     * @effects pure
+     */
     export function toOklch(value: string): { l: number; c: number; h: number; alpha: number } | null;
-    /** Canonical stored form: oklch(L C H) with L, C to 5 decimals and H to 3 (/ A when translucent). Non-colors are returned unchanged. */
+    /**
+     * Canonical stored form: oklch(L C H) with L, C to 5 decimals and H to 3 (/ A when translucent). Non-colors are returned unchanged.
+     * @effects pure
+     */
     export function canonicalColor(value: string): string;
-    /** In the sRGB gamut ('rgb', default) or Display P3 ('p3')? */
+    /**
+     * In the sRGB gamut ('rgb', default) or Display P3 ('p3')?
+     * @effects pure
+     */
     export function inGamut(value: string, gamut?: 'rgb' | 'p3'): boolean;
-    /** Write a color as 'oklch' (canonical), 'hsl', 'hex' or 'rgb'. hex / rgb / hsl are chroma-clamped into sRGB. options.legacy: hsl as Tailwind v3's bare "h s% l%". */
+    /**
+     * Write a color as 'oklch' (canonical), 'hsl', 'hex' or 'rgb'. hex / rgb / hsl are chroma-clamped into sRGB. options.legacy: hsl as Tailwind v3's bare "h s% l%".
+     * @effects pure
+     */
     export function formatColor(
         value: string,
         format?: 'oklch' | 'hsl' | 'hex' | 'rgb',
         options?: { legacy?: boolean }
     ): string;
-    /** WCAG 2.x contrast ratio (1–21). Translucent colors are composited over `base` (default white). null when either isn't a color. */
+    /**
+     * WCAG 2.x contrast ratio (1–21). Translucent colors are composited over `base` (default white). null when either isn't a color.
+     * @effects pure
+     */
     export function contrast(foreground: string, background: string, base?: string): number | null;
     /** WCAG thresholds: text { AA: 4.5, AAA: 7 }, ui { AA: 3, AAA: 4.5 }. */
     export const CONTRAST_TARGETS: Record<ContrastKind, { AA: number; AAA: number }>;
-    /** The level of a pair (or of a ratio passed as the first argument). */
+    /**
+     * The level of a pair (or of a ratio passed as the first argument).
+     * @effects pure
+     */
     export function contrastLevel(
         foreground: string | number,
         background?: string | null,
         kind?: ContrastKind
     ): ContrastResult;
-    /** The nearest foreground that reaches `target` on the background (OKLCH lightness moved, hue and chroma kept). @default target 4.5 */
+    /**
+     * The nearest foreground that reaches `target` on the background (OKLCH lightness moved, hue and chroma kept). @default target 4.5
+     * @effects pure
+     */
     export function fixContrast(foreground: string, background: string, target?: number): string;
-    /** The candidate with the best contrast on the background (default: near-white and near-black). */
+    /**
+     * The candidate with the best contrast on the background (default: near-white and near-black).
+     * @effects pure
+     */
     export function bestForeground(background: string, candidates?: string[]): string;
-    /** OKLCH adjustment of one color: hue (degrees added), chroma and lightness (factors). Non-colors pass through. */
+    /**
+     * OKLCH adjustment of one color: hue (degrees added), chroma and lightness (factors). Non-colors pass through.
+     * @effects pure
+     */
     export function adjustColor(value: string, adjust: { hue?: number; chroma?: number; lightness?: number }): string;
     /** The theme pairs the contrast checker measures: [{ group, fg, bg, kind }]. */
     export const CONTRAST_PAIRS: Array<{
@@ -4181,7 +4214,10 @@ declare module 'utilities:color' {
         bg: string | ((tokens: Record<string, string>) => string);
         kind: ContrastKind;
     }>;
-    /** Check a resolved token set: one result per CONTRAST_PAIRS pair that has two color values. */
+    /**
+     * Check a resolved token set: one result per CONTRAST_PAIRS pair that has two color values.
+     * @effects pure
+     */
     export function checkContrast(
         tokens: Record<string, string>
     ): Array<
@@ -4191,7 +4227,10 @@ declare module 'utilities:color' {
     export const SHARED_TOKENS: string[];
     /** The shadcn color tokens, in export order. */
     export const COLOR_TOKENS: string[];
-    /** Read theme tokens from pasted shadcn theme CSS (v4 or v3) or JSON. Colors become canonical OKLCH. */
+    /**
+     * Read theme tokens from pasted shadcn theme CSS (v4 or v3) or JSON. Colors become canonical OKLCH.
+     * @effects pure
+     */
     export function parseThemeCss(
         text: string,
         knownTokens?: string[]
@@ -4202,12 +4241,18 @@ declare module 'utilities:color' {
         custom: string[];
         skipped: string[];
     };
-    /** Theme CSS for any shadcn app: Tailwind 4 (default; :root / .dark / @theme inline) or 3 (@layer base, bare HSL). */
+    /**
+     * Theme CSS for any shadcn app: Tailwind 4 (default; :root / .dark / @theme inline) or 3 (@layer base, bare HSL).
+     * @effects pure
+     */
     export function themeToCss(
         resolved: ThemeTokens,
         options?: { tailwind?: 3 | 4; format?: 'oklch' | 'hsl' | 'hex' | 'rgb' }
     ): string;
-    /** A full light + dark token set from a few inputs (hue h, chroma c, primary lightness pl / pd, tint, chart steps, radius, fonts). Foregrounds are fixed to the target contrast. */
+    /**
+     * A full light + dark token set from a few inputs (hue h, chroma c, primary lightness pl / pd, tint, chart steps, radius, fonts). Foregrounds are fixed to the target contrast.
+     * @effects pure
+     */
     export function generateTheme(spec: {
         h: number;
         c: number;
@@ -4215,7 +4260,10 @@ declare module 'utilities:color' {
         pd: number;
         [option: string]: unknown;
     }): ThemeTokens;
-    /** A full, contrast-safe theme from one brand color. */
+    /**
+     * A full, contrast-safe theme from one brand color.
+     * @effects pure
+     */
     export function themeFromColor(
         seed: string,
         options?: {
@@ -4227,7 +4275,10 @@ declare module 'utilities:color' {
             mono?: string;
         }
     ): ThemeTokens;
-    /** adjustColor applied to every color token in { light, dark }; other tokens are untouched. */
+    /**
+     * adjustColor applied to every color token in { light, dark }; other tokens are untouched.
+     * @effects pure
+     */
     export function adjustTheme(
         tokens: ThemeTokens,
         adjust: { hue?: number; chroma?: number; lightness?: number }
@@ -4238,7 +4289,10 @@ declare module 'utilities:color' {
  * Exports: The `cn` class-name helper
  */
 declare module 'utilities:cn' {
-    /** Join class names (clsx) and merge conflicting Tailwind utilities (tailwind-merge). */
+    /**
+     * Join class names (clsx) and merge conflicting Tailwind utilities (tailwind-merge).
+     * @effects pure
+     */
     export function cn(...inputs: unknown[]): string;
 }
 

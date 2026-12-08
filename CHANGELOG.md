@@ -3,6 +3,17 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.9 (unreleased)
+- Studio Library parity (React Portal `.plans/studio-library.md` P6):
+  - `searchCatalog` uses the instance's synonym and phrase groups when GET /catalog sends them (`synonyms`,
+    `phrases`; React Portal 1.90+, generated from its `scripts/docs-api/synonyms.json`), so `search_catalog` and
+    Studio's Library rank alike. The bundled `CATALOG_SYNONYMS` / `CATALOG_PHRASES` stay as the fallback for older
+    instances; malformed groups are ignored.
+  - `lookupApi` (`withUsage()`): a manifest entry's `sample` tree prints as `use`, the import and JSX Studio's
+    Library shows (`discover/sample-jsx.ts`, a port of the Library's printer, Prettier style); `usages` (composition
+    examples from seeded components) is capped at 3; `effects` passes through. Older manifests are unchanged.
+  - Tests in `test/discovery.ts`.
+
 ## 1.0.8 (2026-12-06)
 - `dev/guard.ts` (new, pure): the `rpf dev` proxy guards, closing the security audit's T2, T3 and T4 (2026-12-04).
   Test: `test/dev-guard.ts` (as functions and through a dev server against a fake instance, under Bun and Node).

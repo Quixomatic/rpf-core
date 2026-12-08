@@ -27,7 +27,17 @@ import {
     type Pattern,
 } from '#src/discover/patterns.ts';
 import { catalogSummaryText, fallbackCatalog, normalizeCatalog, searchCatalog, useOf } from '#src/discover/catalog.ts';
-import { capRows, cutStrings, graphqlRefusal, MAX_BYTES, shapeOnly, shrinkJson } from '#src/discover/data.ts';
+import {
+    capRows,
+    cutStrings,
+    graphqlRefusal,
+    MAX_BYTES,
+    shapeOnly,
+    shrinkJson,
+    withUsage,
+    LOOKUP_USAGES,
+} from '#src/discover/data.ts';
+import { sampleCode } from '#src/discover/sample-jsx.ts';
 import { stem, tokens } from '#src/discover/instance.ts';
 
 // The React Portal app checkout (private; RP_APP_DIR, or a react-portal folder next to this repo in the TurboForge
@@ -420,6 +430,61 @@ ok(
 ok(
     'fallback catalog: "modal" still finds the kit dialog',
     searchCatalog(fb, { query: 'modal' })[0]?.id === 'components:dialog'
+);
+
+/* ---------------- Instance synonyms, lookup_api usage (Studio Library P6) ---------------- */
+
+const withSyn = normalizeCatalog({ ...raw, synonyms: [['popup', 'tabs']], phrases: [['tab strip', 'tabs']] });
+ok('catalog: the instance synonyms are kept', !!withSyn.synonyms && withSyn.synonyms[0]![0] === 'popup');
+ok(
+    'search_catalog: the instance synonyms replace the bundled ones',
+    searchCatalog(withSyn, { query: 'popup' })[0]?.id === 'components:tabs' && first('popup') !== 'components:tabs'
+);
+ok('catalog: malformed synonyms are ignored', !normalizeCatalog({ ...raw, synonyms: [1, 2] }).synonyms);
+const looked = withUsage({
+    symbol: 'components:tabs#Tabs',
+    matches: [
+        {
+            id: 'components:tabs#Tabs',
+            kind: 'component',
+            effects: 'pure',
+            sample: {
+                $: 'Tabs',
+                props: { defaultValue: 'a' },
+                children: [
+                    { $: 'TabsList', children: [{ $: 'TabsTrigger', props: { value: 'a' }, children: ['A'] }] },
+                    { $: 'components:button#Button', props: { onClick: { $fn: 'onClick' } }, children: ['Go'] },
+                ],
+            },
+            usages: [1, 2, 3, 4, 5].map((n) => ({ from: 'app/x' + n, file: 'main.tsx', line: n, snippet: '<Tabs />' })),
+        },
+        { id: 'components:card#Card', kind: 'component' },
+    ],
+});
+const m0 = looked.matches[0];
+ok(
+    "lookup_api: a sample prints as the Library's code",
+    !m0.sample &&
+        m0.use ===
+            [
+                "import { Button } from 'components:button';",
+                "import { Tabs, TabsList, TabsTrigger } from 'components:tabs';",
+                '',
+                '<Tabs defaultValue="a">',
+                '    <TabsList>',
+                '        <TabsTrigger value="a">A</TabsTrigger>',
+                '    </TabsList>',
+                '    <Button onClick={() => {}}>Go</Button>',
+                '</Tabs>',
+            ].join('\n'),
+    m0.use
+);
+ok('lookup_api: usages are capped', m0.usages.length === LOOKUP_USAGES);
+ok('lookup_api: effects pass through, other matches unchanged', m0.effects === 'pure' && !looked.matches[1].use);
+ok(
+    'sample code: runtime samples import from @portal/runtime',
+    sampleCode({ $: 'Link', props: { to: 'orders/42' }, children: ['Order'] }, '@portal/runtime') ===
+        'import { Link } from \'@portal/runtime\';\n\n<Link to="orders/42">Order</Link>'
 );
 
 /* ---------------- GraphQL guard ---------------- */

@@ -49,6 +49,10 @@ export interface Catalog {
     hash: string;
     entries: CatalogEntry[];
     note?: string;
+    /** The instance's search synonyms (React Portal 1.90+, GET /catalog); searchCatalog falls back to its own. */
+    synonyms?: string[][];
+    /** The instance's whole-query phrase groups (same). */
+    phrases?: string[][];
 }
 
 /** React Portal's own scope: its pieces rank first at equal matches and are summarized by area. */
@@ -101,11 +105,19 @@ export function normalizeCatalog(raw: any): Catalog {
             placeable: c.placeable === undefined ? undefined : !!c.placeable,
         });
     }
+    const groups = (v: unknown): string[][] | undefined =>
+        Array.isArray(v) && v.length && v.every((g) => Array.isArray(g) && g.every((w) => typeof w === 'string'))
+            ? (v as string[][])
+            : undefined;
+    const synonyms = groups(raw && raw.synonyms);
+    const phrases = groups(raw && raw.phrases);
     return {
         source: 'instance',
         reactPortal: String((raw && raw.reactPortal) || ''),
         hash: String((raw && raw.hash) || hashOf(entries)),
         entries,
+        ...(synonyms ? { synonyms } : {}),
+        ...(phrases ? { phrases } : {}),
     };
 }
 
@@ -254,11 +266,12 @@ const SYNONYM_WEIGHT = 0.7;
 /**
  * The forms of one query word: itself (weight 1), then every synonym's tokens (0.7).
  * @param word a query token
+ * @param synonyms the synonym groups (the instance's when it sends them, else CATALOG_SYNONYMS)
  * @returns [token, weight] pairs (multi-word synonyms as space-joined token strings)
  */
-function forms(word: string): [string, number][] {
+function forms(word: string, synonyms: string[][]): [string, number][] {
     const out: [string, number][] = [[word, 1]];
-    for (const group of CATALOG_SYNONYMS) {
+    for (const group of synonyms) {
         const toks = group.map((g) => tokens(g).join(' '));
         if (!toks.includes(word)) continue;
         for (const t of toks) if (t !== word && !out.some((o) => o[0] === t)) out.push([t, SYNONYM_WEIGHT]);
@@ -317,7 +330,11 @@ export function searchCatalog(
     const q = [...new Set(tokens(o.query).filter((t) => !QUERY_STOP.has(t)))];
     const joined = q.join(' ');
     // The other phrases of a phrase group the whole query belongs to.
-    const alts = CATALOG_PHRASES.flatMap((g) => {
+    // The instance's synonyms (React Portal's scripts/docs-api/synonyms.json, so the Studio Library and this search
+    // agree); rpf's own copy is the fallback for older instances.
+    const synonyms = cat.synonyms && cat.synonyms.length ? cat.synonyms : CATALOG_SYNONYMS;
+    const phrases = cat.phrases && cat.phrases.length ? cat.phrases : CATALOG_PHRASES;
+    const alts = phrases.flatMap((g) => {
         const toks = g.map((m) => tokens(m).join(' '));
         return toks.includes(joined) ? toks.filter((t) => t !== joined) : [];
     });
@@ -342,7 +359,7 @@ export function searchCatalog(
         for (const word of q) {
             let best = 0;
             let label = '';
-            for (const [form, weight] of forms(word)) {
+            for (const [form, weight] of forms(word, synonyms)) {
                 const parts = form.split(' ');
                 // A multi-word synonym ("side panel") matches the id or name as a phrase.
                 if (parts.length > 1) {

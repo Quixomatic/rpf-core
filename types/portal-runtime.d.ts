@@ -99,13 +99,17 @@ declare module '@portal/runtime' {
      * The widget's handle on its own instance: its options, its data and its server script (`c.data`,
      * `c.server.get()` in Service Portal). Failed actions toast automatically and the promise still rejects.
      * The widget's `data` is never sent to the server; put what the script needs in `input`.
+     * @effects context
      * @example
      * const { data, pending, server } = useServer({ pinned: { tab: 'open' } });
      * server.setInput('q', text);
      * await server.update();
      */
     export function useServer(options?: UseServerOptions): ServerHandle;
-    /** The same hook as useServer(), under its original name. */
+    /**
+     * The same hook as useServer(), under its original name.
+     * @effects context
+     */
     export function useComponent(options?: UseServerOptions): ServerHandle;
 
     /* ---------------- Portal and location ---------------- */
@@ -158,6 +162,7 @@ declare module '@portal/runtime' {
     /**
      * The portal, its pages, theme and release, plus the page on screen. Portal-level widgets that never
      * read `page` / `path` / `location` aren't re-rendered by navigation. null outside a portal.
+     * @effects context
      */
     export function usePortal(): PortalContext | null;
 
@@ -193,7 +198,10 @@ declare module '@portal/runtime' {
         raw: Record<string, unknown>;
     }
 
-    /** The normalized location; re-renders the caller on every change. */
+    /**
+     * The normalized location; re-renders the caller on every change.
+     * @effects context
+     */
     export function usePortalLocation(): PortalLocation;
 
     /**
@@ -221,6 +229,7 @@ declare module '@portal/runtime' {
 
     /**
      * The imperative navigate function.
+     * @effects context
      * @example
      * const navigate = useNavigate();
      * navigate('form', { table: 'incident', sysId, view: 'ess' });
@@ -303,10 +312,16 @@ declare module '@portal/runtime' {
         rootProps: Record<string, string | undefined> & { className?: string };
     }
 
-    /** Blocks only: the block instance's placement, options, drop zones and root props. */
+    /**
+     * Blocks only: the block instance's placement, options, drop zones and root props.
+     * @effects context
+     */
     export function useBlock(): BlockContext;
 
-    /** The effective layout: { layout, options, mainRegion, regions, hiddenRegions, inShell }. */
+    /**
+     * The effective layout: { layout, options, mainRegion, regions, hiddenRegions, inShell }.
+     * @effects context
+     */
     export function useLayout(): {
         layout: ComponentRef | null;
         options: Record<string, unknown>;
@@ -322,6 +337,7 @@ declare module '@portal/runtime' {
      * Is this host rendering inside the ServiceNow shell (/x/312987/rp)? Never changes for a mounted host. Widgets
      * and layouts may adapt (e.g. drop a duplicate sign-out); what hides is the portal's own setting
      * (usePortal().host.hiddenRegions / stepAside). RUNTIME_ABI 0.4.0.
+     * @effects context
      */
     export function useInShell(): boolean;
 
@@ -329,6 +345,7 @@ declare module '@portal/runtime' {
      * The header link to the page on screen in the other experience: inside ServiceNow 'Open full screen' (when the
      * portal's mode allows full screen), full screen 'Open in ServiceNow' (mode 'both'). null when there's none, the
      * portal hides it (stepAside 'fullScreenLink'), or in Studio's designer. Opens in a new tab. RUNTIME_ABI 0.4.0.
+     * @effects context
      */
     export function useExperienceSwitch(): {
         href: string;
@@ -350,7 +367,10 @@ declare module '@portal/runtime' {
         source: 'menu' | 'navigation' | 'pages' | 'none';
     }
 
-    /** A portal menu (by key; default the portal's primary navigation), resolved for this user, with the active item computed from the current path. */
+    /**
+     * A portal menu (by key; default the portal's primary navigation), resolved for this user, with the active item computed from the current path.
+     * @effects context
+     */
     export function useNavigation(key?: string): NavigationResult;
 
     /** What useSidebar() returns. */
@@ -367,15 +387,24 @@ declare module '@portal/runtime' {
         available: boolean;
     }
 
-    /** The portal shell's sidebar state. Outside a portal shell: an inert expanded state. */
+    /**
+     * The portal shell's sidebar state. Outside a portal shell: an inert expanded state.
+     * @effects context
+     */
     export function useSidebar(): SidebarState;
 
-    /** The element overlays render into (inside the portal's shadow root). */
+    /**
+     * The element overlays render into (inside the portal's shadow root).
+     * @effects context
+     */
     export function usePortalContainer(): Element;
 
     /* ---------------- Theme ---------------- */
 
-    /** Light / dark mode (the next-themes API). */
+    /**
+     * Light / dark mode (the next-themes API).
+     * @effects context
+     */
     export function useTheme(): {
         theme: 'light' | 'dark' | 'system';
         /** A mode, or a function of the current one (next-themes' updater form). Unknown values are ignored. */
@@ -412,21 +441,36 @@ declare module '@portal/runtime' {
         hasAnyRole(names: string[]): boolean;
     }
 
-    /** The signed-in user, with hasRole / hasAnyRole. */
+    /**
+     * The signed-in user, with hasRole / hasAnyRole.
+     * @effects context
+     */
     export function useUser(): UserContext;
 
-    /** One exposed system property (x_312987_portal.public.* or the portal's settings.exposedProperties). Cached per portal. */
+    /**
+     * One exposed system property (x_312987_portal.public.* or the portal's settings.exposedProperties). Cached per portal.
+     * @effects read
+     */
     export function useProperty(name: string): { value: string | null; isLoading: boolean; error: unknown };
-    /** Several exposed system properties in one request. */
+    /**
+     * Several exposed system properties in one request.
+     * @effects read
+     */
     export function useProperties(names: string[]): {
         values: Record<string, string | null>;
         isLoading: boolean;
         error: unknown;
     };
 
-    /** A translated UI message (fallback, then the key, while loading). Keys asked in the same tick go out in one request. */
+    /**
+     * A translated UI message (fallback, then the key, while loading). Keys asked in the same tick go out in one request.
+     * @effects read
+     */
     export function useMessage(key: string, fallback?: string): string;
-    /** Several translated UI messages. */
+    /**
+     * Several translated UI messages.
+     * @effects read
+     */
     export function useMessages(keys: string[]): {
         messages: Record<string, string>;
         isLoading: boolean;
@@ -442,7 +486,10 @@ declare module '@portal/runtime' {
         [key: string]: unknown;
     }
 
-    /** Sonner's toast, rendered in the portal's overlay layer. */
+    /**
+     * Sonner's toast, rendered in the portal's overlay layer.
+     * @effects ui
+     */
     export const toast: ((message: ReactNode, opts?: ToastOptions) => string | number) & {
         success(message: ReactNode, opts?: ToastOptions): string | number;
         error(message: ReactNode, opts?: ToastOptions): string | number;
@@ -455,6 +502,7 @@ declare module '@portal/runtime' {
 
     /**
      * Fill a message template: positional `{0}` from an array or the rest arguments, named `{name}` from an object.
+     * @effects pure
      * @example
      * format('Hello {0}', ['Ada']);            // 'Hello Ada'
      * format('Hello {name}', { name: 'Ada' }); // 'Hello Ada'
@@ -493,7 +541,10 @@ declare module '@portal/runtime' {
         goBack(opts?: { parent?: BackParent; fallbackHome?: boolean }): Promise<boolean>;
     }
 
-    /** Toasts, messages, scrolling, same-origin fetch, refresh and Back (Service Portal's spUtils). */
+    /**
+     * Toasts, messages, scrolling, same-origin fetch, refresh and Back (Service Portal's spUtils).
+     * @effects ui
+     */
     export function usePortalUtils(): PortalUtils;
 
     /* ---------------- Table data ---------------- */
@@ -508,7 +559,10 @@ declare module '@portal/runtime' {
         liveThrottleMs?: number;
     }
 
-    /** One record through the Table API (the user's session, ACLs apply), cached with TanStack Query. */
+    /**
+     * One record through the Table API (the user's session, ACLs apply), cached with TanStack Query.
+     * @effects read
+     */
     export function useRecord(
         table: string,
         sysId: string,
@@ -537,7 +591,10 @@ declare module '@portal/runtime' {
         liveThrottleMs?: number;
     }
 
-    /** Rows of a table query through the Table API, cached with TanStack Query. */
+    /**
+     * Rows of a table query through the Table API, cached with TanStack Query.
+     * @effects read
+     */
     export function useTableQuery(
         table: string,
         options?: UseTableQueryOptions
@@ -570,6 +627,7 @@ declare module '@portal/runtime' {
     /**
      * Live record changes for a table and encoded query ('' / null = the whole table). With `invalidate`
      * (default) the table's cached reads refresh, throttled.
+     * @effects read
      */
     export function useRecordWatch(
         table: string,
@@ -584,7 +642,10 @@ declare module '@portal/runtime' {
         lastEvent: RecordWatchEvent | null;
     };
 
-    /** Any AMB channel; `onMessage` may change identity freely. One subscription per channel is shared. */
+    /**
+     * Any AMB channel; `onMessage` may change identity freely. One subscription per channel is shared.
+     * @effects read
+     */
     export function useAmbChannel(
         channel: string,
         onMessage: (message: unknown) => void,
@@ -595,7 +656,10 @@ declare module '@portal/runtime' {
         connection: AmbConnection;
     };
 
-    /** The AMB connection state, and when it last resumed. */
+    /**
+     * The AMB connection state, and when it last resumed.
+     * @effects read
+     */
     export function useAmbStatus(): { connection: AmbConnection; resumedAt: number | null };
 
     /* ---------------- Embedded widgets ---------------- */
@@ -644,7 +708,10 @@ declare module '@portal/runtime' {
         settings?: { key?: string }
     ) => Promise<EmbedModel>;
 
-    /** [ref, inView]: inView turns true once the element nears the viewport and stays true. disabled reports true at once. */
+    /**
+     * [ref, inView]: inView turns true once the element nears the viewport and stays true. disabled reports true at once.
+     * @effects ui
+     */
     export function useInViewOnce(settings?: {
         rootMargin?: string;
         disabled?: boolean;
@@ -655,23 +722,40 @@ declare module '@portal/runtime' {
     /**
      * The Back target for this tab: the previous entry in this portal, else the declared parent, else
      * home. `go()` runs the navigation guards first and resolves false when cancelled.
+     * @effects context
      */
     export function useBackTarget(opts?: { parent?: BackParent; fallbackHome?: boolean }): BackTarget;
     /** Imperative Back for the active portal (the current entry's). */
     export function goBack(opts?: { parent?: BackParent; fallbackHome?: boolean }): Promise<boolean>;
-    /** Label the current history entry (Back labels, the history menu). '' / null clears it. */
+    /**
+     * Label the current history entry (Back labels, the history menu). '' / null clears it.
+     * @effects ui
+     */
     export function useEntryTitle(title: string | null | undefined): void;
-    /** Like useState, but the value belongs to the current history entry: Back / Forward restores it. JSON values only. */
+    /**
+     * Like useState, but the value belongs to the current history entry: Back / Forward restores it. JSON values only.
+     * @effects ui
+     */
     export function useHistoryState<T>(key: string, initial: T): [T, (value: T | ((prev: T) => T)) => void];
-    /** Remember an element's scroll per history entry and restore it on Back / Forward (retrying while content loads). */
+    /**
+     * Remember an element's scroll per history entry and restore it on Back / Forward (retrying while content loads).
+     * @effects ui
+     */
     export function useScrollRestoration(target: RefObject<Element | null> | 'main', key?: string): void;
-    /** After a delete: flag every entry of the record so Back skips it. */
+    /**
+     * After a delete: flag every entry of the record so Back skips it.
+     * @effects ui
+     */
     export function markEntries(match: { table: string; sysId: string }, flags: { gone?: boolean }): void;
-    /** While `when` is true, navigate(), <Link> and Back await `confirm()` (resolve true to leave). The browser's own back button can't be stopped. */
+    /**
+     * While `when` is true, navigate(), <Link> and Back await `confirm()` (resolve true to leave). The browser's own back button can't be stopped.
+     * @effects ui
+     */
     export function useNavigationGuard(when: boolean, confirm: () => boolean | Promise<boolean>): void;
     /**
      * The tab's navigation history (oldest first, with labels), the cursor, and the epoch: the history's
      * id, which changes when a fresh tab or a restore that doesn't match starts a new history.
+     * @effects context
      */
     export function useNavHistory(): { entries: NavEntry[]; cursor: number; epoch: string };
 
@@ -718,10 +802,16 @@ declare module '@portal/runtime' {
         setArgs(args: Record<string, string> | string): Promise<boolean>;
     }
 
-    /** The portal shell's side panel. Outside a portal shell: an inert closed state. */
+    /**
+     * The portal shell's side panel. Outside a portal shell: an inert closed state.
+     * @effects ui
+     */
     export function useSidePanel(): SidePanelState;
 
-    /** Inside a side panel's widgets: the panel's key, args and controls; { inPanel: false } elsewhere. */
+    /**
+     * Inside a side panel's widgets: the panel's key, args and controls; { inPanel: false } elsewhere.
+     * @effects context
+     */
     export function useSidePanelContent():
         | {
               inPanel: true;
@@ -930,6 +1020,7 @@ declare module '@portal/runtime' {
     /**
      * The page's tab set (runtime-only: the component owns it in code; no records, no Studio config).
      * One tab set per page.
+     * @effects ui
      */
     export function useTabs(options?: {
         static?: TabDescriptor[];
@@ -941,17 +1032,32 @@ declare module '@portal/runtime' {
     }): TabsApi;
     /** Provides a useTabs() result to a strip, the outlet and the tabs' content. */
     export function TabsProvider(props: { value: TabsApi; children?: ReactNode }): ReactElement;
-    /** The provided tabs, or null outside a TabsProvider. */
+    /**
+     * The provided tabs, or null outside a TabsProvider.
+     * @effects context
+     */
     export function useTabsContext(): TabsApi | null;
-    /** Inside a tab's content; { inTab: false } elsewhere. */
+    /**
+     * Inside a tab's content; { inTab: false } elsewhere.
+     * @effects context
+     */
     export function useTab(): TabContentApi;
     /** The active tab (and kept-alive ones, hidden). */
     export function TabOutlet(props: { className?: string; style?: Record<string, unknown> }): ReactElement | null;
-    /** Register a kind of opened tab for every page; returns an unregister function. */
+    /**
+     * Register a kind of opened tab for every page; returns an unregister function.
+     * @effects ui
+     */
     export function registerTabKind(kind: string, def: TabKind): () => void;
-    /** `<kind>:<id>`, or '' when malformed. */
+    /**
+     * `<kind>:<id>`, or '' when malformed.
+     * @effects pure
+     */
     export function makeTabKey(kind: string, id: string): string;
-    /** DOM id of a tab ('tab') or its panel ('panel'), for aria-controls / aria-labelledby. */
+    /**
+     * DOM id of a tab ('tab') or its panel ('panel'), for aria-controls / aria-labelledby.
+     * @effects pure
+     */
     export function tabDomId(key: string, part?: 'tab' | 'panel'): string;
 
     /* ---------------- Browser-tab title ---------------- */
@@ -990,7 +1096,10 @@ declare module '@portal/runtime' {
      * page tabs leave the title alone unless they call it. No-op in Studio's designer preview.
      */
     export function useDocumentTitle(opts?: DocumentTitleOptions): void;
-    /** The current title parts (re-renders when they change), or null outside a portal. */
+    /**
+     * The current title parts (re-renders when they change), or null outside a portal.
+     * @effects context
+     */
     export function useTitleParts(): TitleParts | null;
 
     /* ---------------- Formatters ---------------- */
@@ -1008,7 +1117,10 @@ declare module '@portal/runtime' {
     /** Renders a formatter component: loads its build, injects its CSS, provides its instance context and wraps it in an error boundary. */
     export function FormatterSlot(props: FormatterSlotProps): ReactElement | null;
 
-    /** True in Studio (the component preview and the page designer). */
+    /**
+     * True in Studio (the component preview and the page designer).
+     * @effects context
+     */
     export function useDesignMode(): boolean;
 
     /* ---------------- List cell renderers ---------------- */
@@ -1046,7 +1158,10 @@ declare module '@portal/runtime' {
         chains: Record<string, string[]>;
     }
 
-    /** This portal's list cell renderer rows for the user, or null (none apply). Use components:app/cell-renderer. */
+    /**
+     * This portal's list cell renderer rows for the user, or null (none apply). Use components:app/cell-renderer.
+     * @effects context
+     */
     export function useCellRendererConfig(): CellRendererConfig | null;
 
     /**
@@ -1080,15 +1195,18 @@ declare module '@portal/runtime' {
     /** The condition builder's string operators, longest first. */
     export const PARAM_OPERATORS: string[];
     export const PARAM_OPERATOR_LABELS: Record<string, string>;
+    /** @effects pure */
     export function parseParamCondition(encoded: string | null | undefined): {
         ok: boolean;
         groups: ParamGroups;
         error: string;
     };
+    /** @effects pure */
     export function matchParamCondition(
         encoded: string | null | undefined,
         params: ParamBag | null | undefined
     ): boolean;
+    /** @effects pure */
     export function explainParamCondition(
         encoded: string | null | undefined,
         params: ParamBag | null | undefined
@@ -1098,6 +1216,8 @@ declare module '@portal/runtime' {
         error: string;
         terms: { group: number; term: string; field: string; op: string; value: string; matched: boolean }[];
     };
+    /** @effects pure */
     export function serializeParamCondition(groups: ParamGroups): string;
+    /** @effects pure */
     export function paramConditionFields(encoded: string | null | undefined): string[];
 }
