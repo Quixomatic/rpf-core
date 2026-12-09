@@ -3,6 +3,54 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.10 (unreleased)
+- `dev/snapshot.ts` (new): ref snapshots of the agent browser's page. `DevPage.snapshot(options)` returns the
+  accessibility tree as compact text lines with short refs (`- button "Save" [@e12] disabled`, indented by nesting).
+  Test: `test/dev-snapshot.ts` (a synthetic page in headless Chrome; profiles under `RPF_TEST_TMP` when set).
+  - The whole page: open shadow roots, same-process iframes and out-of-process iframes (each frame's own tree, in
+    its own session; `DevPage` now auto-attaches out-of-process frames), up to 4 levels. No node cap: a snapshot
+    longer than its budget (`maxChars`, default 16000) is cut at a line with a note on how to narrow it.
+  - Refs map to a node in one document, stay the same across snapshots while it lives and are never reused within
+    a page. A node replaced by a re-render falls back to the one node with the same role and name in its frame.
+  - Options: `interactive` (controls only), `selector` (scope to every match of a ref or selector), `depth`,
+    `compact`, `modal` (when a modal dialog is open only it is shown, unless `modal: false`).
+  - Hints for unnamed and look-alike controls: `hint="icon:lucide-trash-2; testid:del-3; in:<row or card text>"`
+    (icon class, image file, test id, name / id attributes, the surrounding text). Names that are script source
+    (an inline script inside an unlabeled clickable element) are dropped.
+  - Deltas: `delta: true` returns only the changed lines since the last snapshot with the same options (`+`, `-`,
+    `~ … (was: …)`), or `unchanged`. `DevPage.observeBaseline()` / `observe()` give an act's changes, one line each
+    (at most 30), or a "navigated" line.
+  - `resolveTarget(page, target)`: one resolver for target strings, a ref (`@e12`) or a selector (CSS through shadow
+    roots and same-origin iframes, `text=`, `role=`), returning the node, a remote object, and the frame session
+    for out-of-process frames. Coded `TargetError`s: `ref_unknown`, `ref_stale` (the document changed, or the node
+    is gone with no unique stand-in), `not_found`.
+  - `DevPage.send(method, params, session?)`: protocol calls on the page or one of its frame sessions;
+    `DevPage.frameSession(frameId)`.
+- `dev/actionability.ts` (new): real click checks and form checks for the agent browser. `DevPage.click`, `hover`,
+  `type`, `select` and the new `fill` and `check` take a selector, a ref (`@e12`, through `resolveTarget`) or a
+  resolved target, and return an `ActionResult` (the element, toggle state, the field's value, `selected`,
+  `warnings`). Test: `test/dev-actionability.ts` (a synthetic page in headless Chrome; profiles under `RPF_TEST_TMP`).
+  - Before any input: the target must be attached, visible (no `display: none`, `visibility`, `opacity: 0` or zero
+    size on it or an ancestor across shadow roots), enabled for clicks (`disabled`, a disabled fieldset,
+    `aria-disabled`, `inert`, outside an open modal `<dialog>`), scrolled into view (instant, then up to 300 ms for
+    layout to settle) and inside the viewport, and the topmost element at its click point, hit-tested through open
+    shadow roots, same-origin iframes and out-of-process iframes (`DOM.getFrameOwner`). A refusal throws
+    `ActionError` at once with a code (`not_visible`, `disabled`, `off_screen`, `covered`, `detached`, `not_found`,
+    `ref_unknown`, `ref_stale`) and a message naming the cause: `<button#save> is covered by <div#consent-banner> at
+    its click point (512, 700)`. Before this, clicks on hidden, disabled or covered elements "succeeded".
+  - `type` (appends at the end; the focused field when no target) and `fill` (replaces; `''` clears; date, time,
+    color and range inputs set through their value) refuse `not_editable`, `read_only` and `disabled`, read the value
+    back and warn `value_changed: filled "12345678" → "1234-5678"` when a mask, `maxlength` or the page changed it.
+    Password values are never echoed.
+  - `check(target, checked)` sets a checkbox, radio, switch or toggle button (clicking its label when the input is a
+    hidden styled one), leaves one already in that state alone, and reports `checked` / `pressed`; `click` reports
+    the state of a toggle too. `not_checkable` for anything else, `state_unchanged` when the click didn't take.
+  - `select` handles native `<select>` (value, label or text; `option_not_found` lists the options; disabled
+    options refused) and ARIA comboboxes and listboxes: opens the combobox with a real click, finds its popup
+    (`aria-controls`, else the newest visible listbox, portals included), types into the filter when the option
+    isn't rendered yet, clicks the option with the same checks, reads the result back. `ambiguous` when a partial
+    label matches several options, `not_selectable` for other elements; a popup it opened is closed on failure.
+
 ## 1.0.9 (2026-12-08)
 - Studio Library parity (React Portal `.plans/studio-library.md` P6):
   - `searchCatalog` uses the instance's synonym and phrase groups when GET /catalog sends them (`synonyms`,

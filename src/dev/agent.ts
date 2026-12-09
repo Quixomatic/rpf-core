@@ -3,6 +3,25 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { FORGE_DIR } from '#src/workspace/layout.ts';
 import { devRouteUrl } from './stage-protocol.ts';
+import {
+    checkTarget,
+    clickTarget,
+    fillTarget,
+    hoverTarget,
+    scrollPoint,
+    selectOption,
+    typeInto,
+    type ActionResult,
+    type ResolvedTarget,
+} from './actionability.ts';
+import {
+    observeBaseline,
+    observeChanges,
+    SnapshotState,
+    takeSnapshot,
+    type SnapshotOptions,
+    type SnapshotResult,
+} from './snapshot.ts';
 
 /**
  * Agent hooks for `rpf dev` (.plans/rpf-dev-and-forge.md D7): open a route of a running dev server in a headless
@@ -382,38 +401,6 @@ export interface PageReport {
     amb: unknown;
 }
 
-/**
- * Finds an element by a selector that pierces open shadow roots: a CSS selector, `text=<visible text>` (the
- * smallest element whose text contains it), or `role=<role>[name=<accessible name>]`. Returns the expression body
- * evaluated in the page.
- */
-const FIND = `
-(sel) => {
-    const all = [];
-    const walk = (root) => { for (const el of root.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
-    walk(document);
-    const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    if (sel.startsWith('text=')) {
-        const t = sel.slice(5).trim().toLowerCase();
-        const hits = all.filter((el) => visible(el) && (el.innerText || el.textContent || '').trim().toLowerCase().includes(t));
-        return hits.filter((el) => !hits.some((o) => o !== el && el.contains(o)))[0] || null;
-    }
-    const m = /^role=([a-z]+)(?:\\[name=(.+)\\])?$/.exec(sel);
-    if (m) {
-        const implicit = { button: 'BUTTON', link: 'A', textbox: 'INPUT,TEXTAREA', checkbox: 'INPUT' };
-        const name = m[2] ? m[2].replace(/^['"]|['"]$/g, '').toLowerCase() : null;
-        return all.find((el) => {
-            const role = el.getAttribute('role') || (implicit[m[1]] && implicit[m[1]].split(',').includes(el.tagName) ? m[1] : '');
-            if (role !== m[1] || !visible(el)) return false;
-            if (!name) return true;
-            const label = (el.getAttribute('aria-label') || el.innerText || el.value || '').trim().toLowerCase();
-            return label.includes(name);
-        }) || null;
-    }
-    for (const el of all) if (el.matches && el.matches(sel)) return el;
-    return null;
-}`;
-
 /** One element DevPage.locate found, with whether a user could see it. */
 export interface LocatedElement {
     /** Tag and the first classes, e.g. `p.text-muted-foreground`. */
@@ -498,6 +485,10 @@ export class DevPage {
     /** navSeq when waitIdle last found the page idle (a screenshot after a later navigation waits for idle first). */
     private idleSeq = 0;
     readOnly = true;
+    /** Ref snapshots: the page's `@eN` map and delta baselines (snapshot.ts). */
+    readonly snapState = new SnapshotState();
+    /** Out-of-process iframes attached to this page: frame (target) id → their flat session id. */
+    private frameSessions = new Map<string, string>();
 
     constructor(
         private browser: AgentBrowser,
@@ -512,6 +503,79 @@ export class DevPage {
      */
     private call(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<any> {
         return this.browser.cdp.send(method, params, this.sessionId, timeoutMs);
+    }
+
+    /**
+     * One protocol call on this page, or on one of its out-of-process iframes (snapshot refs and resolved targets
+     * carry that session).
+     * @param method the protocol method
+     * @param params its parameters
+     * @param session an out-of-process frame's session id (default: the page's), or `{ sessionId, timeoutMs }`
+     * @param timeoutMs the reply deadline (default: Cdp.send's)
+     * @returns the call's result
+     */
+    send(
+        method: string,
+        params: Record<string, unknown> = {},
+        session?: string | { sessionId?: string; timeoutMs?: number },
+        timeoutMs?: number
+    ): Promise<any> {
+        const o = typeof session === 'object' && session ? session : { sessionId: session, timeoutMs };
+        return this.browser.cdp.send(method, params, o.sessionId || this.sessionId, o.timeoutMs);
+    }
+
+    /**
+     * The session of an out-of-process iframe of this page (attached automatically).
+     * @param frameId the frame's id (its target id)
+     * @returns the session id, or undefined when that frame isn't attached
+     */
+    frameSession(frameId: string): string | undefined {
+        return this.frameSessions.get(frameId);
+    }
+
+    /**
+     * Keeps the map of out-of-process iframes (cross-site frames run in their own renderer, with their own session):
+     * auto-attached on the page and, for frames inside them, on each frame's session.
+     * @param m a protocol event
+     */
+    private trackFrames(m: any): void {
+        if (m.method === 'Target.attachedToTarget') {
+            const from = m.sessionId;
+            const ours = from === this.sessionId || [...this.frameSessions.values()].includes(from);
+            const info = m.params?.targetInfo;
+            if (!ours || !info || info.type !== 'iframe') return;
+            const sid = String(m.params.sessionId);
+            this.frameSessions.set(String(info.targetId), sid);
+            this.browser.cdp
+                .send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sid)
+                .catch(() => {});
+        } else if (m.method === 'Target.detachedFromTarget') {
+            const sid = m.params?.sessionId;
+            for (const [k, v] of this.frameSessions) if (v === sid) this.frameSessions.delete(k);
+        }
+    }
+
+    /**
+     * A ref snapshot of the page (snapshot.ts): the accessibility tree of every frame as compact lines with `@eN`
+     * refs and hints; scoped, filtered, cut to a budget, or as a delta, as the options say.
+     * @param o what to show
+     * @returns the snapshot
+     */
+    snapshot(o: SnapshotOptions = {}): Promise<SnapshotResult> {
+        return takeSnapshot(this, o);
+    }
+
+    /** Sets the baseline an act's observation compares with (right before the act). */
+    observeBaseline(): Promise<void> {
+        return observeBaseline(this);
+    }
+
+    /**
+     * What changed since observeBaseline, one line per change ('unchanged' when nothing did).
+     * @returns the observation
+     */
+    observe(): Promise<'unchanged' | string[]> {
+        return observeChanges(this);
     }
 
     /** A cross-document navigation of the main frame is under way (stale after 30 s: it hung or was cancelled). */
@@ -568,6 +632,9 @@ export class DevPage {
         const a = await cdp.send('Target.attachToTarget', { targetId: this.targetId, flatten: true });
         this.sessionId = a.sessionId;
         cdp.on((m) => {
+            if (m.method === 'Target.attachedToTarget' || m.method === 'Target.detachedFromTarget') this.trackFrames(m);
+        });
+        cdp.on((m) => {
             if (m.sessionId !== this.sessionId) return;
             const p = m.params || {};
             if (m.method === 'Page.javascriptDialogOpening') return this.answerDialog(p);
@@ -607,6 +674,8 @@ export class DevPage {
         await this.call('Page.enable');
         await this.call('Runtime.enable');
         await this.call('Network.enable');
+        // Out-of-process iframes get their own sessions (ref snapshots read their trees; targets resolve in them).
+        await this.call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
         await this.resize(width, height);
     }
 
@@ -782,39 +851,60 @@ export class DevPage {
         );
     }
 
-    /** The center of the element a selector finds (scrolled into view), or an error naming the selector. */
-    private async point(selector: string): Promise<{ x: number; y: number }> {
-        const p = await this.evaluate(`(() => {
-            const el = (${FIND})(${JSON.stringify(selector)});
-            if (!el) return null;
-            el.scrollIntoView({ block: 'center', inline: 'center' });
-            const r = el.getBoundingClientRect();
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()`);
-        if (!p) throw new Error(`No element matches ${selector}`);
-        return p;
+    /**
+     * Clicks an element with real mouse events at its click point, after the actionability checks (actionability.ts):
+     * refuses hidden, disabled, off-screen, detached and covered targets with a coded ActionError at once. A
+     * checkbox, radio, switch or toggle button reports its state afterwards.
+     * @param target a selector, a ref (`@e12`) or a resolved target
+     * @param o mouse button and click count
+     * @returns the element, toggle state and warnings
+     */
+    async click(
+        target: string | ResolvedTarget,
+        o: { button?: 'left' | 'right'; clickCount?: number } = {}
+    ): Promise<ActionResult> {
+        return clickTarget(this, target, o);
     }
 
-    /** Clicks an element (real mouse events at its center). */
-    async click(selector: string, o: { button?: 'left' | 'right'; clickCount?: number } = {}): Promise<void> {
-        const { x, y } = await this.point(selector);
-        const button = o.button || 'left';
-        const clickCount = o.clickCount || 1;
-        await this.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-        await this.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount });
-        await this.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount });
+    /**
+     * Hovers an element after the checks (visible, in view, not covered).
+     * @param target a selector, a ref or a resolved target
+     * @returns the element and warnings
+     */
+    async hover(target: string | ResolvedTarget): Promise<ActionResult> {
+        return hoverTarget(this, target);
     }
 
-    /** Hovers an element. */
-    async hover(selector: string): Promise<void> {
-        const { x, y } = await this.point(selector);
-        await this.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    /**
+     * Types text like a user: into `target` after clicking it (appended at the end), or into the focused element.
+     * Refuses targets that can't take text (not_editable, read_only, disabled) and warns when the field ends up
+     * holding something else (value_changed).
+     * @param text the text
+     * @param target the field, or none for the focused element
+     * @returns the field, its value and warnings
+     */
+    async type(text: string, target?: string | ResolvedTarget): Promise<ActionResult> {
+        return typeInto(this, text, target);
     }
 
-    /** Types text into the focused element (or clicks `selector` first). */
-    async type(text: string, selector?: string): Promise<void> {
-        if (selector) await this.click(selector);
-        await this.call('Input.insertText', { text });
+    /**
+     * Replaces a field's value (select all, then type; '' clears it), with type's checks and read-back.
+     * @param target the field
+     * @param text the new value
+     * @returns the field, its value and warnings
+     */
+    async fill(target: string | ResolvedTarget, text: string): Promise<ActionResult> {
+        return fillTarget(this, target, text);
+    }
+
+    /**
+     * Sets a checkbox, radio or switch (or toggle button) to checked or unchecked; already there = no click.
+     * @param target the control or its label
+     * @param checked the wanted state (default true)
+     * @returns the control, its state and warnings
+     */
+    async check(target: string | ResolvedTarget, checked = true): Promise<ActionResult> {
+        return checkTarget(this, target, checked);
     }
 
     /** Presses a key: Enter, Tab, Escape, Backspace, ArrowDown…, or a character; modifiers as "Control+a". */
@@ -849,25 +939,28 @@ export class DevPage {
         await this.call('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
     }
 
-    /** Scrolls the page (or the element under `selector`) by dy / dx pixels with the mouse wheel. */
-    async scroll(dy: number, dx = 0, selector?: string): Promise<void> {
-        const at = selector ? await this.point(selector) : { x: 400, y: 400 };
+    /**
+     * Scrolls the page (or inside the element `target`, scrolled into view first) by dy / dx pixels with the mouse
+     * wheel.
+     * @param dy pixels down (negative = up)
+     * @param dx pixels right
+     * @param target the element to scroll inside (a selector, a ref or a resolved target)
+     */
+    async scroll(dy: number, dx = 0, target?: string | ResolvedTarget): Promise<void> {
+        const at = target ? await scrollPoint(this, target) : { x: 400, y: 400 };
         await this.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: dx, deltaY: dy });
     }
 
-    /** Picks an option of a native <select> by value or label. */
-    async select(selector: string, value: string): Promise<void> {
-        const ok = await this.evaluate(`(() => {
-            const el = (${FIND})(${JSON.stringify(selector)});
-            if (!el || el.tagName !== 'SELECT') return false;
-            const o = Array.from(el.options).find((x) => x.value === ${JSON.stringify(value)} || x.label === ${JSON.stringify(value)});
-            if (!o) return false;
-            el.value = o.value;
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-            return true;
-        })()`);
-        if (!ok) throw new Error(`No <select> option ${value} at ${selector}`);
+    /**
+     * Picks an option of a native <select>, or of an ARIA combobox / listbox (opened with a real click, the option
+     * clicked with the checks). Refuses with option_not_found (listing the options), ambiguous, disabled or
+     * not_selectable; reads the selection back.
+     * @param target the select, combobox or listbox (or its label)
+     * @param value the option's value or label
+     * @returns what the control shows and warnings
+     */
+    async select(target: string | ResolvedTarget, value: string): Promise<ActionResult> {
+        return selectOption(this, target, value);
     }
 
     /**
