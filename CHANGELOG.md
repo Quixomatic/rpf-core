@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.11 (unreleased)
+## 1.0.11 (2026-12-11)
 - Sign-in: a lock on the credentials file no longer signs you out. When a refreshed token couldn't be saved, the saved
   sign-in was cleared with "The saved sign-in expired"; now the fresh token is used from memory and saved a few seconds
   later. The saved sign-in is cleared only when the instance refuses the refresh token, not when it is unreachable or
