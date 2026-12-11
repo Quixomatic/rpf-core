@@ -3,6 +3,8 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.11 (unreleased)
+
 ## 1.0.10 (2026-12-09)
 - `dev/snapshot.ts` (new): ref snapshots of the agent browser's page. `DevPage.snapshot(options)` returns the
   accessibility tree as compact text lines with short refs (`- button "Save" [@e12] disabled`, indented by nesting).
