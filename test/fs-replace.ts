@@ -100,14 +100,21 @@ const held = () => (existsSync(join(target, 'x')) ? readFileSync(join(target, 'x
 {
     folders();
     replaceFolder(next, target, remove);
-    ok('replaceFolder: swapped, nothing left over', held() === 'new' && !existsSync(next) && !existsSync(target + '.old'));
+    ok(
+        'replaceFolder: swapped, nothing left over',
+        held() === 'new' && !existsSync(next) && !existsSync(target + '.old')
+    );
 }
 {
     folders();
     // Only the new folder can't move in; putting the old one back works.
     const l = locked((to, n) => (to === target && n <= 1 + RENAME_TRIES ? 'EPERM' : ''));
     const code = codeOf(() => replaceFolder(next, target, remove, l.o));
-    ok('replaceFolder: the new one is refused: thrown, the old one is back', code === 'EPERM' && held() === 'old', code);
+    ok(
+        'replaceFolder: the new one is refused: thrown, the old one is back',
+        code === 'EPERM' && held() === 'old',
+        code
+    );
 }
 {
     folders();

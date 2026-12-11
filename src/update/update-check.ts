@@ -1,15 +1,8 @@
-import {
-    existsSync,
-    mkdirSync,
-    readdirSync,
-    readFileSync,
-    rmSync,
-    unlinkSync,
-    writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { replaceFile } from '#src/fs-replace.ts';
 import { rpforgeIdentity } from '#src/profiles/store.ts';
+import { compareVersions, parseVersion } from './versions.ts';
 
 /**
  * The CLI's update check (.plans/rpf-dev-and-forge.md §11): a cached, once-a-day look at the npm registry's
@@ -32,55 +25,12 @@ export interface UpdateCache {
 
 /* ---------------- Versions ---------------- */
 
-interface Parsed {
-    nums: number[];
-    pre: string[];
-}
-
-/** Splits `1.2.3-beta.4+build` into numbers and prerelease identifiers (build metadata ignored, `v` prefix allowed). */
-function parse(v: string): Parsed | null {
-    const m = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(v).trim());
-    if (!m) return null;
-    return {
-        nums: [parseInt(m[1], 10), parseInt(m[2] || '0', 10), parseInt(m[3] || '0', 10)],
-        pre: m[4] ? m[4].split('.') : [],
-    };
-}
-
-/**
- * Semver precedence: -1 when a < b, 0 when equal, 1 when a > b. Missing minor / patch count as 0; a prerelease
- * sorts below its release; prerelease identifiers compare numerically when both are numbers, else as strings
- * (numbers first). Unparseable versions compare as equal, so a garbage registry answer never triggers a notice.
- * @param a a version such as `0.1.0` or `1.2.0-beta.2`
- * @param b another version
- * @returns -1, 0 or 1
- */
-export function compareVersions(a: string, b: string): number {
-    const pa = parse(a);
-    const pb = parse(b);
-    if (!pa || !pb) return 0;
-    for (let i = 0; i < 3; i++) if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] < pb.nums[i] ? -1 : 1;
-    if (!pa.pre.length || !pb.pre.length) return pa.pre.length === pb.pre.length ? 0 : pa.pre.length ? -1 : 1;
-    const n = Math.max(pa.pre.length, pb.pre.length);
-    for (let i = 0; i < n; i++) {
-        const x = pa.pre[i];
-        const y = pb.pre[i];
-        if (x === undefined) return -1;
-        if (y === undefined) return 1;
-        if (x === y) continue;
-        const xn = /^\d+$/.test(x);
-        const yn = /^\d+$/.test(y);
-        if (xn && yn) return parseInt(x, 10) < parseInt(y, 10) ? -1 : 1;
-        if (xn !== yn) return xn ? -1 : 1;
-        return x < y ? -1 : 1;
-    }
-    return 0;
-}
+export { compareVersions };
 
 /** True when `latest` is a newer release than `current` (a prerelease `latest` never nags a release user). */
 export function isNewer(current: string, latest: string | null | undefined): boolean {
     if (!latest) return false;
-    const p = parse(latest);
+    const p = parseVersion(latest);
     if (!p || p.pre.length) return false;
     return compareVersions(current, latest) < 0;
 }
@@ -179,7 +129,7 @@ export async function fetchLatest(fetchImpl: FetchLike, timeoutMs = 2000): Promi
         });
         if (!res.ok) return null;
         const body = await res.json();
-        return body && typeof body.version === 'string' && parse(body.version) ? body.version : null;
+        return body && typeof body.version === 'string' && parseVersion(body.version) ? body.version : null;
     } catch {
         return null;
     }

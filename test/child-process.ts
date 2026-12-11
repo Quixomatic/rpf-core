@@ -9,7 +9,8 @@ import { join } from 'node:path';
 
 const SRC = join(import.meta.dir, '..', 'src');
 /** A start of a child process. Not `regex.exec(…)`: a member call only counts on Bun or child_process names. */
-const START = /(?<![\w.$])(?:(?:Bun|cp|child_process|childProcess)\.)?(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|fork)\(/g;
+const START =
+    /(?<![\w.$])(?:(?:Bun|cp|child_process|childProcess)\.)?(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|fork)\(/g;
 
 /**
  * The child process starts in a source text that neither hide their window nor carry the marker.

@@ -18,6 +18,10 @@ every release round gives all of them the same version.
   sent (`first`, `again`, `continue`), each with its own first line, and says in every one that it is never approval to
   push or publish. `parseBuildMessage(text)` reads them back, older ones included. `plans.ts` still exports both.
 - `stageHelper` needs the folder for its copy (`<home>/update`) and removes copies earlier updates left behind.
+- `update/release-notes.ts` (new): a release's notes gathered from the packages' CHANGELOGs, for the update offer.
+  `gatherReleaseNotes()` takes the offered version and the four before it, leaves out lockstep entries, tests and library
+  internals, lists a change several packages name once, and groups by product part; `fetchReleaseNotes()` reads the
+  public CHANGELOGs under one deadline and never throws. Test: `test/release-notes.ts`.
 
 ## 1.0.10 (2026-12-09)
 - `dev/snapshot.ts` (new): ref snapshots of the agent browser's page. `DevPage.snapshot(options)` returns the

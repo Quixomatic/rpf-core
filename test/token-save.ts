@@ -93,7 +93,11 @@ async function header(auth: OAuthProvider): Promise<string> {
         seen.push(await header(auth));
         ahead += 10_000;
     }
-    ok('a save that always fails: every request uses the fresh token', seen.every((h) => h === 'Bearer new-1'), seen);
+    ok(
+        'a save that always fails: every request uses the fresh token',
+        seen.every((h) => h === 'Bearer new-1'),
+        seen
+    );
     ok('… the saved sign-in is not cleared', saved.token?.refreshToken === 'refresh-1', saved);
     ahead += 3_600_000;
     const next = await header(auth);
@@ -111,7 +115,11 @@ async function header(auth: OAuthProvider): Promise<string> {
     const { saved, auth } = setup(0);
     answer = 'refused';
     const h = await header(auth);
-    ok('a refused refresh token: sign in again, the saved one cleared', h === 'error login_required' && !saved.token, h);
+    ok(
+        'a refused refresh token: sign in again, the saved one cleared',
+        h === 'error login_required' && !saved.token,
+        h
+    );
 }
 {
     const { saved, auth } = setup(1);
