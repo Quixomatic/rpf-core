@@ -357,6 +357,7 @@ export function mergeText(
     writeFileSync(files[2], instance.replace(/\r\n/g, '\n'), 'utf8');
     const r = spawnSync('git', ['merge-file', '-p', '-L', 'local', '-L', 'base', '-L', 'instance', ...files], {
         maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
     });
     rmSync(tmp, { recursive: true, force: true });
     if (r.status === null || r.status > 127) throw new Error(`git merge-file failed on ${path}: ${String(r.stderr)}`);

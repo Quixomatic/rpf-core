@@ -321,6 +321,7 @@ export async function openBrowser(o: BrowserOptions & { profileDir: string }): P
         let port = '';
         while (!port && Date.now() < end) {
             rmSync(portFile, { force: true });
+            // visible-window: a browser; --headless decides whether it shows.
             const p = spawn(findBrowser(), args, { stdio: 'ignore' });
             proc = p;
             while (!port && Date.now() < end) {

@@ -1,5 +1,6 @@
-import { mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync, closeSync, renameSync } from 'node:fs';
+import { mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
+import { replaceFile } from './fs-replace.ts';
 import { alive } from './update/update-check.ts';
 
 /**
@@ -181,7 +182,7 @@ export function acquireForgeLock(
                 // Atomic replace, so a reader never sees a half-written record.
                 const tmp = `${file}.${lock.pid}.tmp`;
                 writeFileSync(tmp, JSON.stringify(lock) + '\n', { mode: 0o600 });
-                renameSync(tmp, file);
+                replaceFile(tmp, file);
             },
             release,
         };

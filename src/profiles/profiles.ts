@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { AUTH_KINDS, buildConfig, type AuthMode, type Config } from '#src/config.ts';
 import { ForgeError } from '#src/errors.ts';
 import { assertWritable } from '#src/format.ts';
+import { replaceFile } from '#src/fs-replace.ts';
 import { MANIFEST } from '#src/workspace/layout.ts';
 import { instanceKey } from '#src/workspace/manifest.ts';
 import { tokenKey, type TokenStore } from '#src/auth.ts';
@@ -95,7 +96,7 @@ export function writeProfiles(p: ProfilesFile, file = profilesFile()): void {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify({ ...p, format: PROFILES_FORMAT }, null, 4) + '\n', { mode: 0o600 });
-    renameSync(tmp, file);
+    replaceFile(tmp, file);
     try {
         chmodSync(file, 0o600);
     } catch {

@@ -1,10 +1,11 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { ForgeError } from '#src/errors.ts';
 import { assertWritable } from '#src/format.ts';
+import { replaceFile } from '#src/fs-replace.ts';
 import type { StoredToken, TokenStore } from '#src/auth.ts';
 
 /**
@@ -269,7 +270,7 @@ export class CredentialStore {
         const tmp = `${this.file}.${process.pid}.tmp`;
         writeFileSync(tmp, body, { mode: 0o600 });
         if (existsSync(this.file)) copyFileSync(this.file, this.file + '.prev');
-        renameSync(tmp, this.file);
+        replaceFile(tmp, this.file);
         try {
             chmodSync(this.file, 0o600);
             if (existsSync(this.file + '.prev')) chmodSync(this.file + '.prev', 0o600);

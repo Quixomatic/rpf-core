@@ -3,12 +3,12 @@ import {
     mkdirSync,
     readdirSync,
     readFileSync,
-    renameSync,
     rmSync,
     unlinkSync,
     writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { replaceFile } from '#src/fs-replace.ts';
 import { rpforgeIdentity } from '#src/profiles/store.ts';
 
 /**
@@ -114,7 +114,7 @@ export function writeCache(home: string, c: UpdateCache): void {
     mkdirSync(dirname(f), { recursive: true });
     const tmp = `${f}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(c) + '\n');
-    renameSync(tmp, f);
+    replaceFile(tmp, f);
 }
 
 /** True when the cache is missing, unreadable, from the future (clock change) or older than the interval. */

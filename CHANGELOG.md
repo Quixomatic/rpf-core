@@ -4,6 +4,20 @@ All notable changes to @quixomatic/rpf-core. The public rpf packages are release
 every release round gives all of them the same version.
 
 ## 1.0.11 (unreleased)
+- Sign-in: a lock on the credentials file no longer signs you out. When a refreshed token couldn't be saved, the saved
+  sign-in was cleared with "The saved sign-in expired"; now the fresh token is used from memory and saved a few seconds
+  later. The saved sign-in is cleared only when the instance refuses the refresh token, not when it is unreachable or
+  answers with a gateway error. Test: `test/token-save.ts`.
+- `fs-replace.ts` (new): `renameRetry`, `replaceFile` and `replaceFolder`. Every file rpf writes through a temp file
+  (credentials, tokens, profiles, references, Forge's lock, the update files) now waits out a short Windows lock
+  (EPERM, EBUSY, EACCES) instead of failing. Test: `test/fs-replace.ts`.
+- `rpf types` / `workspace_types`: refreshing `.forge/deps` keeps the old copies when the new ones can't be put in place.
+- No console windows flash on Windows while a workspace is compared, merged or type-checked (git and tsc run hidden).
+  `test/child-process.ts` keeps it that way.
+- `build-message.ts` (new, no imports): `implementPrompt(path, content, phase?, kind?)` takes why a build message is
+  sent (`first`, `again`, `continue`), each with its own first line, and says in every one that it is never approval to
+  push or publish. `parseBuildMessage(text)` reads them back, older ones included. `plans.ts` still exports both.
+- `stageHelper` needs the folder for its copy (`<home>/update`) and removes copies earlier updates left behind.
 
 ## 1.0.10 (2026-12-09)
 - `dev/snapshot.ts` (new): ref snapshots of the agent browser's page. `DevPage.snapshot(options)` returns the

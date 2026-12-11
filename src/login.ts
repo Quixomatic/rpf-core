@@ -35,6 +35,7 @@ export function openBrowser(url: string): void {
               ? ['open', [url]]
               : ['xdg-open', [url]];
     try {
+        // visible-window: opens the user's browser.
         const child = spawn(cmd, args as string[], { detached: true, stdio: 'ignore' });
         child.on('error', () => {
             // No browser opener on this machine: the URL is printed too.

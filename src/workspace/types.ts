@@ -6,7 +6,6 @@ import {
     readdirSync,
     readFileSync,
     realpathSync,
-    renameSync,
     rmSync,
     statSync,
     writeFileSync,
@@ -15,6 +14,7 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ForgeClient } from '#src/client.ts';
+import { replaceFolder } from '#src/fs-replace.ts';
 import { RECORD_IMPORT_RE } from '#src/create/component-id.ts';
 import { ensureForgeDir, FORGE_DIR, roots } from './layout.ts';
 import { localComponentIds } from './tracked.ts';
@@ -614,7 +614,8 @@ export async function refreshDeps(client: ForgeClient, dir: string): Promise<Dep
     if (!fetched.size && failed.length)
         return { records: 0, files: 0, missing, failed, skipped: 'every read failed: the old copies were kept' };
 
-    // Write the new set beside the old one, then swap, so a half-written folder never replaces a good one.
+    // Write the new set beside the old one, then swap, so neither a half-written folder nor a failed swap loses a
+    // good one.
     ensureForgeDir(dir);
     const target = join(dir, DEPS_DIR);
     const tmp = target + '.next';
@@ -644,8 +645,7 @@ export async function refreshDeps(client: ForgeClient, dir: string): Promise<Dep
     mkdirSync(tmp, { recursive: true });
     writeFileSync(join(tmp, 'index.json'), JSON.stringify(index, null, 4) + '\n', 'utf8');
     writeFileSync(join(tmp, 'README.md'), DEPS_README, 'utf8');
-    removeTree(target);
-    renameSync(tmp, target);
+    replaceFolder(tmp, target, removeTree);
     return { records: fetched.size, files, missing: index.missing, failed, ...(capped ? { capped: true } : {}) };
 }
 

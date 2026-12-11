@@ -34,7 +34,10 @@ export function unifiedDiff(
     const fb = join(tmp, 'b');
     writeFileSync(fa, (a ?? '').replace(/\r\n/g, '\n'), 'utf8');
     writeFileSync(fb, (b ?? '').replace(/\r\n/g, '\n'), 'utf8');
-    const r = spawnSync('git', ['diff', '--no-index', '--no-color', '-U3', fa, fb], { maxBuffer: 64 * 1024 * 1024 });
+    const r = spawnSync('git', ['diff', '--no-index', '--no-color', '-U3', fa, fb], {
+        maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
+    });
     rmSync(tmp, { recursive: true, force: true });
     const body = String(r.stdout).split('\n');
     const at = body.findIndex((l) => l.startsWith('@@'));

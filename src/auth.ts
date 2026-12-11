@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { FORGE_MCP_LOGIN, FORGE_OAUTH_CLIENT_ID, type AuthMode, type Config } from './config.ts';
 import { ForgeError } from './errors.ts';
+import { replaceFile } from './fs-replace.ts';
 import { forgeFetch, tlsOptions } from './transport.ts';
 
 export { tlsOptions };
@@ -52,12 +53,18 @@ export function tokenKey(c: Config): string {
     return `${c.instance}|${c.auth}|${c.oauth.clientId}|${who}`;
 }
 
-function readStore(file: string): Record<string, StoredToken> {
+/**
+ * The token file's content; a damaged file counts as empty.
+ * @param file the token file
+ * @param strict throw when the file can't be read right now (before a write, which would drop the other sign-ins)
+ */
+function readStore(file: string, strict = false): Record<string, StoredToken> {
     if (!existsSync(file)) return {};
     try {
         const v = JSON.parse(readFileSync(file, 'utf8'));
         return v && typeof v === 'object' ? v : {};
-    } catch {
+    } catch (e) {
+        if (strict && !(e instanceof SyntaxError)) throw e;
         return {};
     }
 }
@@ -74,14 +81,14 @@ export function tokenStoreLabel(c: Config): string {
 
 export function saveToken(c: Config, t: StoredToken | null): void {
     if (c.tokens) return c.tokens.save(tokenKey(c), t);
-    const all = readStore(c.tokenStore);
+    const all = readStore(c.tokenStore, true);
     if (t) all[tokenKey(c)] = t;
     else delete all[tokenKey(c)];
     const dir = dirname(c.tokenStore);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = `${c.tokenStore}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
-    renameSync(tmp, c.tokenStore);
+    replaceFile(tmp, c.tokenStore);
     try {
         chmodSync(c.tokenStore, 0o600);
     } catch {
@@ -201,10 +208,17 @@ class StaticProvider implements AuthProvider {
 const FORBIDDEN_HINT =
     'Signed in, but refused: the user needs a React Portal Studio role (developer, designer or publisher; admin inherits), and an OAuth token must not be limited by a REST API auth scope that leaves out rp_forge.';
 
+/** How long after a failed save the next try waits: each try may block for most of a second. */
+const RESAVE_MS = 5000;
+
 /** The OAuth kinds: a cached access token, refreshed before expiry and once more after a 401. */
 export class OAuthProvider implements AuthProvider {
     private token: StoredToken | null = null;
     private inflight: Promise<StoredToken> | null = null;
+    /** The token in memory is newer than the saved one: its save failed and is tried again on the next use. */
+    private unsaved = false;
+    /** When the next try to save it is due (epoch ms). */
+    private resaveAt = 0;
 
     constructor(
         readonly kind: AuthMode,
@@ -237,7 +251,7 @@ export class OAuthProvider implements AuthProvider {
     /** A token that is good for at least another minute; one refresh / grant at a time. */
     valid(): Promise<StoredToken> {
         const t = this.token;
-        if (t && t.expiresAt - 60000 > Date.now()) return Promise.resolve(t);
+        if (t && t.expiresAt - 60000 > Date.now()) return Promise.resolve(this.unsaved ? this.resave(t) : t);
         if (!this.inflight)
             this.inflight = this.renew().finally(() => {
                 this.inflight = null;
@@ -248,18 +262,36 @@ export class OAuthProvider implements AuthProvider {
     private async renew(): Promise<StoredToken> {
         // Another process (the CLI, a second MCP) may have refreshed meanwhile.
         const disk = loadToken(this.c);
-        if (disk && disk.expiresAt - 60000 > Date.now() && (!this.token || disk.accessToken !== this.token.accessToken))
+        if (
+            disk &&
+            disk.expiresAt - 60000 > Date.now() &&
+            (!this.token || disk.accessToken !== this.token.accessToken) &&
+            // With an unsaved token in memory, the saved one is usually the older of the two.
+            !(this.unsaved && this.token && this.token.savedAt >= disk.savedAt)
+        ) {
+            this.unsaved = false;
             return (this.token = disk);
+        }
         const refresh = (this.token && this.token.refreshToken) || (disk && disk.refreshToken);
         if (refresh) {
+            let r: TokenResponse | null = null;
+            // Only the request is in this try: a failed save must never be taken for a refused refresh token.
             try {
-                const r = await tokenRequest(this.c, { grant_type: 'refresh_token', refresh_token: refresh });
-                return this.keep(storedFrom(this.c, r, refresh));
+                r = await tokenRequest(this.c, { grant_type: 'refresh_token', refresh_token: refresh });
             } catch (e) {
                 // Expired / revoked refresh token: fall through to a new grant (or a login prompt).
                 if (this.kind === 'oauth-code') {
-                    saveToken(this.c, null);
+                    // No answer, or one that isn't the token endpoint's refusal (offline, a gateway error, an
+                    // instance waking up), says nothing about the sign-in: keep it.
+                    const status = Number((e as ForgeError).status);
+                    if (status !== 400 && status !== 401) throw e;
                     this.token = null;
+                    this.unsaved = false;
+                    try {
+                        saveToken(this.c, null);
+                    } catch {
+                        // The refused token stays in the store; the next sign-in replaces it.
+                    }
                     throw new ForgeError(
                         401,
                         'login_required',
@@ -267,6 +299,7 @@ export class OAuthProvider implements AuthProvider {
                     );
                 }
             }
+            if (r) return this.keep(storedFrom(this.c, r, refresh));
         }
         if (this.kind === 'oauth-password') {
             const r = await tokenRequest(this.c, {
@@ -287,9 +320,46 @@ export class OAuthProvider implements AuthProvider {
         );
     }
 
+    /**
+     * Saves the token whose save failed, unless another process changed the sign-in meanwhile.
+     * @param t the token in memory (still valid)
+     * @returns the token to use
+     */
+    private resave(t: StoredToken): StoredToken {
+        if (Date.now() < this.resaveAt) return t;
+        let disk: StoredToken | null;
+        try {
+            disk = loadToken(this.c);
+        } catch {
+            this.resaveAt = Date.now() + RESAVE_MS;
+            return t;
+        }
+        // Signed out elsewhere: saving would undo that.
+        if (!disk && this.kind === 'oauth-code') {
+            this.unsaved = false;
+            return t;
+        }
+        if (disk && disk.savedAt > t.savedAt && disk.expiresAt - 60000 > Date.now()) {
+            this.unsaved = false;
+            return (this.token = disk);
+        }
+        return this.keep(t);
+    }
+
+    /**
+     * Uses a token from now on and saves it. A save that fails (the store is locked for a moment) doesn't lose the
+     * sign-in: the token stays in memory and is saved on a later use.
+     * @param t the fresh token
+     */
     keep(t: StoredToken): StoredToken {
         this.token = t;
-        saveToken(this.c, t);
+        try {
+            saveToken(this.c, t);
+            this.unsaved = false;
+        } catch {
+            this.unsaved = true;
+            this.resaveAt = Date.now() + RESAVE_MS;
+        }
         return t;
     }
 }

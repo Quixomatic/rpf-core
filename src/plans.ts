@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { checkPlanOwnership } from './ownership.ts';
 
+export { implementPrompt, parseBuildMessage, type BuildKind, type BuildMessage } from './build-message.ts';
+
 /**
  * Plans (.plans/forge-portal-builder.md §6): a plan is a Markdown file under `.plans/` whose first lines carry
  * `<!-- forge-plan -->`, with conventional sections Forge, `rpf plan check` and the MCP's `plan_check_file` parse:
@@ -295,20 +297,6 @@ function withoutProgress(text: string): string {
  */
 export function progressOnly(approved: string, current: string): boolean {
     return withoutProgress(approved) === withoutProgress(current);
-}
-
-/**
- * The first message of a build (the reference app's PLAN_IMPLEMENTATION_PROMPT_PREFIX with the path and the phase,
- * §6.4): `PLEASE IMPLEMENT PHASE 1 OF THIS PLAN (.plans/hr-portal.md):\n` + the plan.
- * @param path the plan's project-relative path
- * @param content the plan file
- * @param phase the phase number to build (absent: the whole plan, for a plan without phases)
- */
-export function implementPrompt(path: string, content: string, phase?: string): string {
-    const head = phase
-        ? `PLEASE IMPLEMENT PHASE ${phase} OF THIS PLAN (${path}):\n`
-        : `PLEASE IMPLEMENT THIS PLAN (${path}):\n`;
-    return head + String(content || '').trimEnd();
 }
 
 /**

@@ -54,6 +54,8 @@ function commit(cwd: string, msg: string): void {
 const state = fakeState();
 const { client } = fakeClient(state);
 const root = mkdtempSync(join(tmpdir(), 'rpf-repull-git-'));
+// A temp folder inside some git repo must not make the loose folder look like part of it.
+process.env.GIT_CEILING_DIRECTORIES = root;
 configureWorkspace({ repo: '', apps: root, prettierConfigFrom: '', tsc: '', hostTypes: '', typesFrom: '' });
 const remote = join(root, 'remote.git');
 const a = join(root, 'a');

@@ -178,6 +178,7 @@ export async function tscCheck(
         cwd: a.dir,
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
     });
     const lines = String(r.stdout || '')
         .split(/\r?\n/)

@@ -164,7 +164,8 @@ export interface GitBase {
 
 /** The commit the manifest was last written in, and the workspace files as they were in it. */
 export function gitBase(dir: string): GitBase | null {
-    const run = (args: string[]) => spawnSync('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024 });
+    const run = (args: string[]) =>
+        spawnSync('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
     const top = run(['rev-parse', '--show-toplevel']);
     if (top.status !== 0) return null;
     const root = String(top.stdout).trim();

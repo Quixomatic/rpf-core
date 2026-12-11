@@ -1,7 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { replaceFile } from '#src/fs-replace.ts';
 import type { Installer, RunningRpf } from './update-check.ts';
 
 /**
@@ -159,7 +159,7 @@ export function createJob(i: JobInput): UpdateJob {
 function writeJsonAtomic(file: string, value: unknown): void {
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-    renameSync(tmp, file);
+    replaceFile(tmp, file);
 }
 
 /**
@@ -217,17 +217,29 @@ export function activeUpdate(home: string, isAlive: (pid: number) => boolean): U
     return isAlive(r.helperPid) ? r : null;
 }
 
+/** The folder name of a staged helper copy (the helper removes its own by this prefix). */
+const STAGE_PREFIX = 'rpf-update-';
+
 /**
- * Copies the helper script out of the install folder into its own temp folder, so the process that runs it holds
- * nothing in the folder npm replaces (on Windows a process's script and working folder count as in use).
+ * Copies the helper script out of the install folder into its own folder, so the process that runs it holds nothing in
+ * the folder npm replaces (on Windows a process's script and working folder count as in use). Copies an earlier helper
+ * left behind (it was killed, or the computer shut down) are removed; call it only when no update is running.
  * @param helperFile the shipped helper (dist/update-helper.mjs)
  * @param id the job id (names the folder)
- * @param base the temp root (tests)
+ * @param base where the copy's folder goes: <home>/update
  * @returns the copy's path
  */
-export function stageHelper(helperFile: string, id: string, base = tmpdir()): string {
+export function stageHelper(helperFile: string, id: string, base: string): string {
     if (!existsSync(helperFile)) throw new Error(`The update helper is missing from this install (${helperFile}).`);
-    const dir = join(base, `rpf-update-${id}`);
+    const dir = join(base, STAGE_PREFIX + id);
+    for (const name of existsSync(base) ? readdirSync(base) : []) {
+        if (!name.startsWith(STAGE_PREFIX)) continue;
+        try {
+            rmSync(join(base, name), { recursive: true, force: true });
+        } catch {
+            // Still in use: a later update removes it.
+        }
+    }
     mkdirSync(dir, { recursive: true });
     // A .mjs name keeps Node treating it as ESM without a package.json next to it.
     const copy = join(dir, 'update-helper.mjs');

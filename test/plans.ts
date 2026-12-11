@@ -14,6 +14,7 @@ import {
     isScopeFenceError,
     parityStatus,
     implementPrompt,
+    parseBuildMessage,
     isPlanMarkdown,
     isPlanPath,
     missingReference,
@@ -237,12 +238,43 @@ ok('phaseDone after ticking phase 1', phaseDone(parsePlan(ticked).phases[0]!));
 // The build prompt (the reference app's prefix with the path and the phase).
 ok(
     'implementPrompt: phase',
-    implementPrompt('.plans/hr.md', 'X\n\n', '2') === 'PLEASE IMPLEMENT PHASE 2 OF THIS PLAN (.plans/hr.md):\nX'
+    /^PLEASE IMPLEMENT PHASE 2 OF THIS PLAN \(\.plans\/hr\.md\):\nNote: [^\n]+\n\nX$/.test(
+        implementPrompt('.plans/hr.md', 'X\n\n', '2')
+    )
 );
 ok(
     'implementPrompt: whole plan',
     implementPrompt('.plans/hr.md', 'X').startsWith('PLEASE IMPLEMENT THIS PLAN (.plans/hr.md):\n')
 );
+{
+    const kinds = ['first', 'again', 'continue'] as const;
+    const heads = kinds.map((k) => implementPrompt('.plans/hr.md', 'X', '2', k).split('\n')[0]!);
+    ok(
+        'implementPrompt: each kind has its own first line',
+        heads.join('|') ===
+            'PLEASE IMPLEMENT PHASE 2 OF THIS PLAN (.plans/hr.md):|RESUME BUILDING PHASE 2 OF THIS PLAN (.plans/hr.md):|CONTINUE WITH PHASE 2 OF THIS PLAN (.plans/hr.md):',
+        heads
+    );
+    for (const kind of kinds)
+        for (const phase of ['2', undefined]) {
+            const text = implementPrompt('.plans/hr (v2).md', '# HR\n\nNote: mine\n', phase, kind);
+            const b = parseBuildMessage(text);
+            ok(
+                `parseBuildMessage: ${kind}, ${phase ? 'a phase' : 'the whole plan'}`,
+                b?.kind === kind &&
+                    b.phase === (phase ?? null) &&
+                    b.path === '.plans/hr (v2).md' &&
+                    b.line === text.split('\n')[0] &&
+                    b.plan === '# HR\n\nNote: mine',
+                b
+            );
+            ok(`${kind}: never approval to push or publish`, /never approval to push or publish/.test(b?.note || ''));
+        }
+    const old = parseBuildMessage('PLEASE IMPLEMENT PHASE 1 OF THIS PLAN (.plans/a.md):\r\n# A\r\n');
+    ok('parseBuildMessage: a message without a note (older chats)', old?.note === '' && old.plan === '# A\n', old);
+    ok('parseBuildMessage: other text', parseBuildMessage('Please implement this plan (.plans/a.md):\nX') === null);
+    ok('parseBuildMessage: only the first line counts', parseBuildMessage('Hi\n' + heads[0] + '\nX') === null);
+}
 
 // The phase a build resumes at (B9 run A: the card offered the finished phase 2 again).
 {

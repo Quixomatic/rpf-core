@@ -5,12 +5,12 @@ import {
     readFileSync,
     readdirSync,
     realpathSync,
-    renameSync,
     rmSync,
     statSync,
     writeFileSync,
 } from 'node:fs';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { replaceFile } from '#src/fs-replace.ts';
 
 /**
  * Design references (.plans/forge-portal-builder.md §7): the user's study material in `<workspace>/references/`,
@@ -128,7 +128,7 @@ function writeJsonFile(file: string, value: unknown): void {
     mkdirSync(join(file, '..'), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-    renameSync(tmp, file);
+    replaceFile(tmp, file);
 }
 
 /** A reference entry with its fields normalized (hand-edited files may miss some). */
