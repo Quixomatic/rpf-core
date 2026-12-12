@@ -8,7 +8,8 @@ every release round gives all of them the same version.
 - **Portals in global applications and plain Global.** `apps.ts` (new) reads an application's kind (`scoped`,
   `global-app`, `global`, `react-portal`) and display label from the instance's `/apps` rows, deriving both for older
   instances and manifests; it never resolves a scope name itself. `findApp` matches by sys_id, `global` (plain Global)
-  or a scope name exactly one app holds; a name several apps share reports the candidates (and `ambiguousCandidates`
+  or a scope name exactly one app holds (case-insensitive, as the instance compares; `Global` or any other spelling of
+  `global` but the literal names every Global owner); a name several apps share reports the candidates (and `ambiguousCandidates`
   reads the instance's `ambiguous_app`). `offerableSets` / `setRefusal` leave Default sets out for both Global kinds;
   `suggestNamespace` / `namespaceProblemFor` pick and check a workspace namespace. Test: `test/apps.ts`.
 - `forge.workspace.json`: the app entry is written as `{ id, name, scope, kind }` (`id` authoritative; `kind` derived

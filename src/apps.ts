@@ -166,7 +166,9 @@ export interface FindAppResult<T> {
 
 /**
  * Finds an application in a list by what a user typed: its sys_id, `global` (plain Global), or a scope name that
- * exactly one row of the list holds. The list is the instance's; nothing is resolved locally beyond it.
+ * exactly one row of the list holds. The list is the instance's; nothing is resolved locally beyond it. Scope names
+ * compare case-insensitively, as the instance's resolver does, and every spelling of `global` but the literal
+ * ('Global', 'GLOBAL') names all Global owners at once, so it is ambiguous like there.
  * @param apps the rows of `/apps`
  * @param ref a sys_id, `global` or a scope name
  * @returns the row, or the rows a shared scope name matches
@@ -177,10 +179,16 @@ export function findApp<T extends AppLike>(apps: T[], ref: string): FindAppResul
     const byId = apps.find((x) => String(x.id || '') === want);
     if (byId) return { app: byId };
     if (want === PLAIN_GLOBAL_ID) return { app: apps.find((x) => appKind(x) === 'global') || null };
-    const byScope = apps.filter((x) => String(x.scope || '') === want);
-    if (byScope.length === 1) return { app: byScope[0] || null };
-    if (byScope.length > 1)
-        return { app: null, ambiguous: byScope.map((x) => ({ id: String(x.id || ''), label: appLabel(x) })) };
+    const lower = want.toLowerCase();
+    const byScope = apps.filter((x) => String(x.scope || '').toLowerCase() === lower);
+    if (byScope.length === 1 && lower !== PLAIN_GLOBAL_ID) return { app: byScope[0] || null };
+    if (byScope.length > 1 || (byScope.length && lower === PLAIN_GLOBAL_ID))
+        return {
+            app: null,
+            ambiguous: byScope
+                .map((x) => ({ id: String(x.id || ''), label: appLabel(x) }))
+                .sort((x, y) => x.label.localeCompare(y.label)),
+        };
     return { app: null };
 }
 

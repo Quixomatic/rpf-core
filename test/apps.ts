@@ -113,6 +113,13 @@ const shared = [
     { id: 'd0ffee00d0ffee00d0ffee00d0ffee00', name: 'Twin 2', scope: 'x_twin' },
 ];
 const amb = findApp(shared, 'x_twin');
+ok('scope names compare case-insensitively', findApp(OLD_ROWS, 'X_SAW_CRM').app === OLD_ROWS[1]);
+const capital = findApp(OLD_ROWS, 'Global');
+ok(
+    "'Global' (not the literal) is ambiguous among every Global owner",
+    capital.app === null && capital.ambiguous!.length === 3 && capital.ambiguous!.some((c) => c.id === 'global'),
+    capital
+);
 ok('a shared scope name is ambiguous', amb.app === null && amb.ambiguous!.length === 2, amb);
 ok('ambiguous lists labels', amb.ambiguous![1].label === 'Twin 2');
 
