@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.13 (unreleased)
+## 1.0.13 (2026-12-12)
 
 - **Portals in global applications and plain Global.** `apps.ts` (new) reads an application's kind (`scoped`,
   `global-app`, `global`, `react-portal`) and display label from the instance's `/apps` rows, deriving both for older
