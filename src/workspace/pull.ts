@@ -1,6 +1,7 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { ForgeClient } from '#src/client.ts';
+import { appKind, appLabel, manifestApp, offerableSets } from '#src/apps.ts';
 import { canonicalJson, sha256 } from './normalize.ts';
 import { fetchImage, fetchSnapshot, type Snapshot } from './snapshot.ts';
 import { serialize } from './serialize.ts';
@@ -68,6 +69,11 @@ export interface PullArgs {
      * pulling the instance (git-sync.ts gitPull).
      */
     git?: boolean;
+    /**
+     * A new workspace: the component namespace it records (forge.workspace.json `namespace`). Init passes the one the
+     * author picked; global applications and plain Global need one, having no unique scope name.
+     */
+    namespace?: string;
     /** Refresh the editor types afterwards (types.ts: .forge/types, .forge/deps, tsconfig.json). Default true. */
     types?: boolean;
     /** With types: copy the imported records' sources into .forge/deps (default true). */
@@ -84,24 +90,36 @@ function targetDir(args: PullArgs, slug: string): string {
     return roots.apps ? join(roots.apps, name) : resolve(name);
 }
 
+/**
+ * The update set pushes of a pulled workspace write into: the one asked for, among the app's in-progress sets that may
+ * take writes (Default sets are never offered for global applications and plain Global).
+ * @param snap the snapshot (its portal's app and the app's in-progress sets)
+ * @param wanted the set's name or sys_id ('' = ask)
+ * @returns the set
+ * @throws when none or several match, or (`update_set_required`, with the sets in details) when none was asked for
+ */
 function pickUpdateSet(snap: Snapshot, wanted: string): { id: string; name: string } {
-    const sets = snap.updateSets;
+    const sets = offerableSets(snap.updateSets, appKind(snap.portal.app));
     if (wanted) {
         const hit = sets.filter((s) => s.name === wanted || s.id === wanted);
         if (hit.length !== 1)
             throw new Error(
-                `Update set "${wanted}": ${hit.length} in-progress sets of ${snap.portal.app.scope} match (in progress: ${sets.map((s) => s.name).join(', ') || 'none'})`
+                `Update set "${wanted}": ${hit.length} in-progress sets of ${appLabel(snap.portal.app)} match (in progress: ${sets.map((s) => s.name).join(', ') || 'none'})`
             );
         return hit[0];
     }
     // details.updateSets lets a front end ask (rpforge pull prompts for one); the message is the same for all.
     throw Object.assign(
         new Error(
-            `Which update set should pushes of ${snap.portal.slug || 'these components'} write into? Pass updateSet: one of the in-progress sets of ${snap.portal.app.scope}: ${sets.map((s) => `"${s.name}"`).join(', ') || 'none (create one first)'}`
+            `Which update set should pushes of ${snap.portal.slug || 'these components'} write into? Pass updateSet: one of the in-progress sets of ${appLabel(snap.portal.app)}: ${sets.map((s) => `"${s.name}"`).join(', ') || 'none (create one first)'}`
         ),
         {
             code: 'update_set_required',
-            details: { app: snap.portal.app.scope, updateSets: sets.map((s) => ({ id: s.id, name: s.name })) },
+            details: {
+                app: appLabel(snap.portal.app),
+                appId: snap.portal.app.id,
+                updateSets: sets.map((s) => ({ id: s.id, name: s.name })),
+            },
         }
     );
 }
@@ -185,7 +203,7 @@ async function pullRecords(client: ForgeClient, args: PullArgs): Promise<Record<
         snap = await fetchSnapshot(client, { app, components: wanted }, { budgetKb: args.budgetKb });
         if (snap.foreign && snap.foreign.length)
             throw new Error(
-                `Not in ${snap.portal.app.scope}: ${snap.foreign.map((f) => `${f.uid} (${f.app})`).join(', ')}. A component workspace holds one application's components: pull those into a workspace of their own app`
+                `Not in ${appLabel(snap.portal.app)}: ${snap.foreign.map((f) => `${f.uid} (${f.app})`).join(', ')}. A component workspace holds one application's components: pull those into a workspace of their own app`
             );
         const local = new Set(localComponentIds(dir));
         const unknown = (args.components || []).filter((u) => (snap.missing || []).includes(u) && !local.has(u));
@@ -215,7 +233,7 @@ async function pullRecords(client: ForgeClient, args: PullArgs): Promise<Record<
     if (args.mode === 'adopt' && mode !== 'adopt') throw new Error(`${dir}: nothing to adopt (mode ${mode})`);
     const prior = manifest.instances[key];
     if (componentMode && prior && prior.app.id !== snap.portal.app.id)
-        throw new Error(`${dir} tracks components of ${prior.app.scope}, not ${snap.portal.app.scope}`);
+        throw new Error(`${dir} tracks components of ${appLabel(prior.app)}, not ${appLabel(snap.portal.app)}`);
     if (!componentMode && prior && prior.portal.id !== snap.portal.id)
         throw new Error(
             `${dir} tracks portal ${prior.portal.slug} (${prior.portal.id}) on ${key}, not ${snap.portal.slug}`
@@ -263,7 +281,7 @@ async function pullRecords(client: ForgeClient, args: PullArgs): Promise<Record<
             keepRemoved: args.keepRemoved,
             instState: {
                 url: snap.instance,
-                app: snap.portal.app,
+                app: manifestApp(snap.portal.app),
                 updateSet,
                 reactPortal: snap.reactPortal,
                 syncedAt: new Date().toISOString(),
@@ -362,7 +380,7 @@ async function pullRecords(client: ForgeClient, args: PullArgs): Promise<Record<
     }
     manifest.instances[key] = {
         url: snap.instance,
-        app: snap.portal.app,
+        app: manifestApp(snap.portal.app),
         updateSet,
         // A component workspace has no portal: empty ids keep every portal-keyed lookup harmless.
         portal: { slug: snap.portal.slug, id: snap.portal.id },
@@ -377,6 +395,7 @@ async function pullRecords(client: ForgeClient, args: PullArgs): Promise<Record<
         dependencies: s.dependencies,
         hashVersion: 2,
     };
+    if (args.namespace && !manifest.namespace) manifest.namespace = args.namespace;
     await writeManifest(dir, manifest);
 
     const count = (prefix: string) => Object.keys(s.records).filter((k) => k.startsWith(prefix)).length;

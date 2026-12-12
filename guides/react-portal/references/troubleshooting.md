@@ -37,6 +37,10 @@ themselves.
 | Push refused: conflicts or conflict markers | `rpforge status`, then `rpforge resolve take-instance <key>`, `take-local` or `merge`; remove leftover `<<<<<<<` markers |
 | Push refused: stale plan (409) | Files or the instance changed after the dry run. Run `rpforge push --no-interactive` again and push the new hash |
 | `wrong_scope` | A record belongs to another application than the workspace's. Workspaces write only records of the portal's own application |
+| `ambiguous_app` | Several applications share that scope name (every global application's is `global`). Name the application by the sys_id the message lists; `global` alone is plain Global |
+| `needs_app_update_set` (409) | A write into a global application or plain Global without a named in-progress update set of it current. Pick or create one (`--update-set`, `--new-update-set`; MCP: `switch_app` with `updateSet`). Default sets don't count |
+| `kind_disabled` (409) | An admin turned off authoring for that kind of application (the message names the property: `x_312987_portal.scopes.allow_global_apps` or `allow_plain_global`). Stop and tell the user; existing portals keep rendering |
+| A server script or menu condition fails only in a global application or plain Global | Server scripts there run as ES5: replace `let`/`const`, arrow functions, classes, template strings and destructuring |
 | Update set not in progress | The workspace's set was completed. Re-pull with another in-progress set of the portal's application: `rpforge pull --update-set "<name>"` |
 | A push failed part way | Earlier chunks stay written and become the new base. Fix the cause, then `rpforge push --reprocess` (or a normal push) finishes the owed compiles and reprocess |
 | A rename shows as a create plus a removal | Undo the hand edit and use `rpforge rename <from> <to>` |

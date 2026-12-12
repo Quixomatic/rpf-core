@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultNamespaceFor, keyProblem, namespaceProblem, namespaceRefusal } from './component-id.ts';
 import { formatFile } from '#src/workspace/layout.ts';
+import { isGlobalKind, suggestNamespace } from '#src/apps.ts';
 import { isComponentManifest, readManifest, writeManifest } from '#src/workspace/manifest.ts';
 import { exampleCompat, exampleComponentFiles, examplesDir, findExample, renameExampleRefs } from '#src/examples.ts';
 import { KINDS, pascalFromKey, scaffold, titleFromKey, type Kind } from './templates.ts';
@@ -62,6 +63,30 @@ export function workspaceAppScope(ws: string): string {
 }
 
 /**
+ * The component namespace of a workspace: the one its forge.workspace.json records (`namespace`, chosen at init),
+ * else the owning application's default (React Portal: `app`; a scoped app: its scope name). Global applications and
+ * plain Global have no default (their scope name `global` is shared): '' until the workspace records one.
+ * @param ws the workspace folder
+ * @returns the namespace, or ''
+ */
+export function workspaceNamespace(ws: string): string {
+    let m: ReturnType<typeof readManifest> = null;
+    try {
+        m = readManifest(ws);
+    } catch {
+        return '';
+    }
+    if (!m) return '';
+    if (m.namespace) return m.namespace;
+    const apps = Object.values(m.instances || {})
+        .map((inst) => inst && inst.app)
+        .filter(Boolean);
+    const ids = new Set(apps.map((a) => a.id || a.scope));
+    if (ids.size !== 1 || isGlobalKind(apps[0])) return '';
+    return suggestNamespace(apps[0]);
+}
+
+/**
  * The React Portal version the workspace last synced against (the manifest's `reactPortal`): the offline stand-in
  * for the instance's version when checking an example's `requires`.
  * @param ws the workspace folder
@@ -79,15 +104,20 @@ export function workspaceReactPortal(ws: string): string {
 }
 
 /**
- * Resolves a new component's id against the shared rules (create/component-id.ts): a bare key takes the workspace
- * app's default namespace, React Portal's restricted namespaces are refused, and another app's scope as the
+ * Resolves a new component's id against the shared rules (create/component-id.ts): a bare key takes the workspace's
+ * namespace (or the app's default), React Portal's restricted namespaces are refused, and another app's scope as the
  * namespace is allowed with a warning.
  * @param ref `<ns>/<key>`, or `<key>`
- * @param scope the workspace app's scope ('' = unknown)
+ * @param scope the workspace app's scope ('' = unknown; `global` for global applications and plain Global)
+ * @param namespace the workspace's namespace (workspaceNamespace), which a bare key takes; default: the scope's
  * @returns the id, or the problem; plus a warning
  */
-export function resolveNewComponentId(ref: string, scope: string): { uid: string; problem: string; warning: string } {
-    const defaultNs = defaultNamespaceFor(scope);
+export function resolveNewComponentId(
+    ref: string,
+    scope: string,
+    namespace?: string
+): { uid: string; problem: string; warning: string } {
+    const defaultNs = namespace || defaultNamespaceFor(scope);
     let uid = String(ref || '').replace(/^@/, '');
     if (uid && uid.indexOf('/') < 0 && defaultNs) uid = `${defaultNs}/${uid}`;
     const [ns, key, extra] = uid.split('/');
@@ -97,8 +127,8 @@ export function resolveNewComponentId(ref: string, scope: string): { uid: string
             : namespaceProblem(ns) || keyProblem(key) || namespaceRefusal(ns, scope);
     // Scopes always hold "_": a namespace shaped like one that isn't this app's can collide with what that app ships.
     const warning =
-        !problem && scope && ns !== scope && /^[a-z][a-z0-9]*_[a-z0-9_]+$/.test(ns)
-            ? `"${ns}" looks like another application's scope (this workspace is ${scope}); ids there can collide with what that app ships`
+        !problem && scope && ns !== scope && ns !== namespace && /^[a-z][a-z0-9]*_[a-z0-9_]+$/.test(ns)
+            ? `"${ns}" looks like another application's scope (this workspace's ${scope === 'global' ? 'namespace is ' + (namespace || 'not set') : 'app is ' + scope}); ids there can collide with what that app ships`
             : '';
     return { uid, problem, warning };
 }
@@ -153,7 +183,7 @@ export async function copyExample(
     );
     if (o.as && compKeys.length !== 1)
         throw new Error(`--as needs an example with one component; "${id}" has ${compKeys.length} (use --ns)`);
-    const ns = o.as ? o.as.split('/')[0] : o.ns || defaultNamespaceFor(workspaceAppScope(ws)) || 'example';
+    const ns = o.as ? o.as.split('/')[0] : o.ns || workspaceNamespace(ws) || 'example';
     /** Renames every example reference in a text to the target ids. */
     const rename = (text: string) =>
         o.as ? renameExampleRefs(text, `example/${compKeys[0]}`, o.as) : renameExampleRefs(text, 'example', ns);

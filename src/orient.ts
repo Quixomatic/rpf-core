@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import type { ForgeClient } from './client.ts';
 import { checkForgeApi } from './compat.ts';
 import { readGuide } from './guides.ts';
+import { appKind, appLabel, isGlobalKind } from './apps.ts';
+import { workspaceNamespace } from './create/scaffold.ts';
 import { exampleCompat, listExamples } from './examples.ts';
 import { isComponentManifest, readManifest } from './workspace/manifest.ts';
 import { localComponentIds } from './workspace/tracked.ts';
@@ -169,8 +171,14 @@ function workspaceBlock(dir: string, surface: string): OrientBlock {
     const lines: string[] = [];
     lines.push(`- Kind: ${comp ? 'component workspace (no portal.mjs; preview on the stage)' : 'portal workspace'}`);
     if (!comp && inst && inst.portal && inst.portal.slug) lines.push(`- Portal: ${inst.portal.slug}`);
-    if (inst && inst.app && inst.app.scope)
-        lines.push(`- App: ${inst.app.scope}${inst.app.name ? ` (${inst.app.name})` : ''}`);
+    if (inst && inst.app && (inst.app.scope || inst.app.id)) {
+        const kind = appKind(inst.app);
+        lines.push(
+            `- App: ${appLabel(inst.app)}${kind === 'scoped' ? ` (${inst.app.scope})` : ''}${isGlobalKind(kind) ? ` (sys_id ${inst.app.id}; server scripts run as ES5; pushes need a named update set of it)` : ''}`
+        );
+    }
+    const ns = workspaceNamespace(dir);
+    if (ns) lines.push(`- Component namespace: ${ns} (a bare key in new components becomes ${ns}/<key>)`);
     if (inst && inst.updateSet && inst.updateSet.name) lines.push(`- Update set: ${inst.updateSet.name}`);
     if (!comp) {
         try {
@@ -581,14 +589,9 @@ export async function orient(o: OrientOptions): Promise<Orientation> {
             }
         }
     }
-    let appNs = '';
-    try {
-        const m = dir ? readManifest(dir) : null;
-        const inst = m ? Object.values(m.instances)[0] : undefined;
-        appNs = (inst && inst.app && inst.app.scope) || '';
-    } catch {
-        appNs = '';
-    }
+    // The workspace's component namespace (forge.workspace.json, else the app's default): never the scope name
+    // itself, which is `global` for every global application.
+    const appNs = dir ? workspaceNamespace(dir) : '';
     const skill = readGuide('react-portal/SKILL.md') || '';
     const componentsMd = readGuide('react-portal/references/components.md') || '';
     const rulesMd = readGuide('react-portal/references/rules.md') || '';

@@ -75,9 +75,46 @@ rpforge init --no-interactive --app x_acme_hr --new-update-set --name "HR Portal
   instead of creating a second portal.
 - A missing answer is exit code 2 naming the flag. `rpforge init --answers-schema` prints the answers file format;
   `rpforge init --answers init.json --no-interactive` takes them all from a file.
-- The owning application can't be Global. For a new portal, pick (or ask for) the customer's scoped application.
+- The owning application is a scoped application, a global application or plain Global (see "Where portals live"
+  below). For a global application pass its sys_id (`--app 8d9f7aed…`), a named update set and `--namespace`.
   React Portal's own portals (sp, crm…) can be pulled and pushed too: their records belong to React Portal, the push
   plan says so in one line, and the customer reconciles their edits after React Portal upgrades.
+
+## Where portals live
+
+A portal, its pages and its components belong to one **owning application**. Three kinds of owner work the same way:
+
+| Kind | Shown as | Its update sets | Component namespace |
+|---|---|---|---|
+| A scoped application (`x_acme_hr`) | "Acme HR" | its own, Default included | its scope name (`x_acme_hr`), or one you pick |
+| A global application (an app whose scope name is `global`) | "HR Portal · Global app" | its own **named** sets only | **you pick one** (suggested from the app name: `hr-portal`) |
+| Plain Global (no application) | "Global (no application)" | named Global sets only | **you pick one** (no suggestion) |
+
+React Portal's own portals are a fourth case ("React Portal"): see section 2.
+
+- **Name the application by its sys_id.** Every global application has the scope name `global`, so a scope name only
+  works when exactly one application has it. `global` alone means plain Global. A name several applications share is
+  refused with `ambiguous_app` and the list of candidates (sys_id and label): pick one by its sys_id.
+- **A named update set is required for both Global kinds.** A global application has no Default update set, and its
+  writes would otherwise land in Global Default. Pickers don't offer Default sets for these kinds, and naming one with
+  `--update-set` is a usage error. Pick an in-progress set of the application, or create one (`--new-update-set`).
+  The instance refuses such a write with `needs_app_update_set` (409) when no named set is current.
+- **Server scripts run as ES5 in both Global kinds.** `server.js`, menu conditions, variant and criteria scripts run
+  in the platform's compatibility mode there: no `let`, `const`, arrow functions, classes, template strings or
+  destructuring. Client code (`main.tsx`) is not affected.
+- **Pick a namespace of your own.** Components of both Global kinds need an explicit namespace: no unique scope name
+  exists. It must not be one React Portal reserves (`app`, `sn`, `global`, …) or another application's scope name.
+  `rpforge init` asks for it (`--namespace`) and records it in `forge.workspace.json`; a bare key in
+  `rpforge new component <key>` then takes it.
+- **A dependency on React Portal is added automatically** to scoped and global applications, the first time a portal
+  or component is written into them, and captured in the application's update set. Its minimum version is the React
+  Portal version in use when the dependency is first created; it is never lowered, and it is raised only when
+  something newer is needed. Push and create dry runs show it (`dependency: … gets a dependency on React Portal …`).
+  Plain Global has no application, so it gets no dependency.
+- **Two switches** let an admin turn authoring off per kind without a deploy:
+  `x_312987_portal.scopes.allow_global_apps` (global applications) and `x_312987_portal.scopes.allow_plain_global`
+  (plain Global). Both are on by default. When one is off, that kind is left out of the application lists and writes
+  are refused with `kind_disabled` (409), naming the property. Portals that already exist keep rendering.
 
 ## 3. An existing portal: `rpforge pull`
 

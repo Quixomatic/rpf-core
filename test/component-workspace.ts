@@ -353,7 +353,7 @@ try {
     } catch (e) {
         msg = String((e as Error).message);
     }
-    ok('foreign component refused', /Not in x_acme_kit: app\/list-view \(x_312987_portal\)/.test(msg), msg);
+    ok('foreign component refused', /Not in Acme kit: app\/list-view \(x_312987_portal\)/.test(msg), msg);
     msg = '';
     try {
         await pull(f2.client, {

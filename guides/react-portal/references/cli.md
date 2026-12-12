@@ -62,6 +62,7 @@ Without a profile store (CI), the environment is a complete configuration: `RP_I
 | `rpforge init --no-interactive --app x_acme_hr --new-update-set --name "HR Portal" --dry-run` | Plans a new update set too (needs Global Helpers 1.7.0+) |
 | `rpforge init --answers-schema` | The JSON schema of an answers file |
 | `rpforge init --answers init.json --no-interactive --yes` | Every answer from a file |
+| `rpforge init --no-interactive --app <sys_id> --namespace hr-portal --update-set "HR Portal" --name "HR Portal"` | A portal in a global application: the app by sys_id, a named update set of it (Default sets are refused) and the component namespace. Plain Global: `--app global` |
 | `rpforge init --save-answers init.json --no-interactive --app x_acme_hr --name "HR Portal"` | Writes the answers (no secrets) for reuse on another instance |
 
 Useful answer flags: `--from template|portal|empty`, `--source <portal>`, `--pages all|none|<routes>`,

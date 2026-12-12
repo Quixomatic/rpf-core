@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatFile, MANIFEST, writeText } from './layout.ts';
 import type { ManifestRecord } from './serialize.ts';
+import type { AppKind } from '#src/apps.ts';
 
 /**
  * forge.workspace.json (.plans/forge-local-workspace.md §4.1): committed with the files. Per instance, the base
@@ -11,7 +12,11 @@ import type { ManifestRecord } from './serialize.ts';
 
 export interface InstanceState {
     url: string;
-    app: { scope: string; id: string; name: string };
+    /**
+     * The owning application. `id` is authoritative (a sys_id, or `global` for plain Global); `kind` is absent in
+     * manifests written before rpf 1.0.13 (apps.ts appKind derives it).
+     */
+    app: { scope: string; id: string; name: string; kind?: AppKind };
     updateSet: { name: string; id: string };
     /** The portal (a component workspace: empty slug and id). */
     portal: { slug: string; id: string };
@@ -55,6 +60,12 @@ export interface Manifest {
     ignore: string[];
     /** Images pulled even when nothing in the files names them. */
     images: string[];
+    /**
+     * The component namespace new components of this workspace take (chosen at init; required for global applications
+     * and plain Global, which have no unique scope name). Absent: derived from the owning app (scaffold.ts
+     * workspaceNamespace).
+     */
+    namespace?: string;
     instances: Record<string, InstanceState>;
 }
 
@@ -83,6 +94,7 @@ export function readManifest(dir: string): Manifest | null {
         ...(m.kind === 'component' ? { kind: 'component' as const } : {}),
         ignore: m.ignore || [],
         images: m.images || [],
+        ...(typeof m.namespace === 'string' && m.namespace ? { namespace: m.namespace } : {}),
         instances: m.instances || {},
     };
 }
@@ -104,6 +116,7 @@ export async function writeManifest(dir: string, m: Manifest): Promise<void> {
         ...(m.kind === 'component' ? { kind: 'component' } : {}),
         ignore: m.ignore.slice().sort(),
         images: m.images.slice().sort(),
+        ...(m.namespace ? { namespace: m.namespace } : {}),
         instances: sorted(m.instances),
     };
     writeText(dir, MANIFEST, await formatFile(MANIFEST, JSON.stringify(body, null, 4) + '\n'));

@@ -3,6 +3,30 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.13 (unreleased)
+
+- **Portals in global applications and plain Global.** `apps.ts` (new) reads an application's kind (`scoped`,
+  `global-app`, `global`, `react-portal`) and display label from the instance's `/apps` rows, deriving both for older
+  instances and manifests; it never resolves a scope name itself. `findApp` matches by sys_id, `global` (plain Global)
+  or a scope name exactly one app holds; a name several apps share reports the candidates (and `ambiguousCandidates`
+  reads the instance's `ambiguous_app`). `offerableSets` / `setRefusal` leave Default sets out for both Global kinds;
+  `suggestNamespace` / `namespaceProblemFor` pick and check a workspace namespace. Test: `test/apps.ts`.
+- `forge.workspace.json`: the app entry is written as `{ id, name, scope, kind }` (`id` authoritative; `kind` derived
+  for older manifests), and a top-level `namespace` (from `pull({ namespace })`) holds the component namespace new
+  components take. `workspaceNamespace` (scaffold.ts) reads it, else the app's default; orientation's catalog and the
+  workspace block use it instead of the scope name, and `resolveNewComponentId` takes it for bare keys.
+- Labels instead of scope names: status, behind, push, capture and remote-write reports, pull and push refusals and
+  the update-set coverage's other-app rows name the app by its label ("HR Portal · Global app"), never a bare `global`.
+  portal.mjs names a global application by sys_id (`global` for plain Global).
+- Pushes and creates show the dependency on React Portal the instance plans: the push dry run carries `dependency`
+  (create, raise or none), and the create dry run keeps it on the plan. A push whose recorded update set is a Default
+  set of a Global kind is refused; a pull offers only named sets for them. The create dry run never previews a Global
+  kind's Default set.
+- Guides: "Where portals live" (the three kinds, sys_ids, the named update set rule, ES5 server scripts, the
+  namespace, the automatic dependency on React Portal and its minimum version, the two switches), plus `--app` by
+  sys_id and `--namespace` in cli.md, the manifest fields in workspace.md and `ambiguous_app`,
+  `needs_app_update_set` and `kind_disabled` in troubleshooting.md.
+
 ## 1.0.12 (2026-12-11)
 
 - Lockstep release with the other rpf packages. No changes in this package.

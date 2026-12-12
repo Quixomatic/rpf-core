@@ -1,3 +1,4 @@
+import { appLabel } from '#src/apps.ts';
 import { isComponentManifest } from './manifest.ts';
 import { BASE_MARK } from './layout.ts';
 import { trackedComponents } from './tracked.ts';
@@ -445,7 +446,7 @@ export async function analyze(
     if (!componentWs && inst.portal.id !== snap.portal.id)
         throw new Error(`${dir} tracks portal ${inst.portal.slug} (${inst.portal.id}), not ${snap.portal.slug}`);
     if (componentWs && inst.app.id !== snap.portal.app.id)
-        throw new Error(`${dir} tracks components of ${inst.app.scope}, not ${snap.portal.app.scope}`);
+        throw new Error(`${dir} tracks components of ${appLabel(inst.app)}, not ${appLabel(snap.portal.app)}`);
     const notes: string[] = [];
     const schemaHash = sha256(canonicalJson(snap.schema));
     if (inst.schemaHash && inst.schemaHash !== schemaHash)
@@ -758,7 +759,7 @@ export function report(a: Analysis): Record<string, unknown> {
         dir: a.dir,
         on: a.instKey,
         portal: a.inst.portal,
-        app: a.inst.app.scope,
+        app: appLabel(a.inst.app),
         updateSet: a.inst.updateSet.name,
         syncedAt: a.inst.syncedAt,
         base:

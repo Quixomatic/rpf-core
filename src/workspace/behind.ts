@@ -1,3 +1,4 @@
+import { appLabel } from '#src/apps.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ForgeClient } from '#src/client.ts';
@@ -51,6 +52,7 @@ export interface BehindReport {
     dir: string;
     on: string;
     portal: { slug: string; id: string };
+    /** The owning application's display label (apps.ts appLabel; never a bare `global`). */
     app: string;
     syncedAt: string;
     checkedAt: string;
@@ -270,7 +272,7 @@ export async function behind(
         dir,
         on: instKey,
         portal: inst.portal,
-        app: inst.app.scope,
+        app: appLabel(inst.app),
         syncedAt: inst.syncedAt,
         checkedAt: new Date().toISOString(),
         behind: changes.length,

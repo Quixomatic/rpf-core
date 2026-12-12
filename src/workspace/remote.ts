@@ -1,3 +1,4 @@
+import { appLabel } from '#src/apps.ts';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { delimiter, join, relative } from 'node:path';
 import { MANIFEST, roots as layoutRoots } from './layout.ts';
@@ -15,6 +16,7 @@ export interface KnownWorkspace {
     /** apps/<name> when under the repo, else the absolute folder. */
     label: string;
     portal: { slug: string; id: string };
+    /** The owning application's display label (apps.ts appLabel; never a bare `global`). */
     app: string;
     /** Every sys_id the manifest tracks (records, images). */
     ids: Set<string>;
@@ -67,7 +69,7 @@ export function knownWorkspaces(instanceUrl: string): KnownWorkspace[] {
             dir,
             label: rel && !rel.startsWith('..') ? rel : dir,
             portal: inst.portal,
-            app: inst.app.scope,
+            app: appLabel(inst.app),
             ids,
             components,
         });

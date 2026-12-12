@@ -1,3 +1,4 @@
+import { appKind, appLabel, offerableSets, plannedDependency, setRefusal, type PlannedDependency } from '#src/apps.ts';
 import { isComponentManifest } from './manifest.ts';
 import { trackedComponents } from './tracked.ts';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -847,6 +848,7 @@ function chunkSummary(p: any): Record<string, unknown> {
         compile: p.compile,
         checks: p.checks,
         warnings: p.warnings,
+        dependency: p.dependency,
     };
 }
 
@@ -858,9 +860,23 @@ async function dryRunChunks(client: ForgeClient, bodies: ChunkBody[], check = fa
             dryRun: true,
             ...(check ? { check: true } : {}),
         });
-        plans.push(res.plan);
+        // Newer instances report the planned dependency on React Portal beside the plan: keep it with the plan.
+        const plan = res.plan || {};
+        if (!plan.dependency && res.dependency) plan.dependency = res.dependency;
+        plans.push(plan);
     }
     return plans;
+}
+
+/**
+ * The dependency on React Portal the chunks' plans report: a create or raise wins over `none` (every chunk plans the
+ * same app, so the first one that changes something is the one).
+ * @param plans the chunks' plans
+ * @returns the planned dependency, or null when no plan reports one
+ */
+function firstDependency(plans: any[]): PlannedDependency | null {
+    const deps = plans.map((p) => plannedDependency(p)).filter((d): d is PlannedDependency => !!d);
+    return deps.find((d) => d.action !== 'none') || deps[0] || null;
 }
 
 const overallHash = (hashes: string[], fp: string, force: boolean) =>
@@ -905,12 +921,22 @@ async function dryPush(
     if (!a.snap.updateSets.some((s) => s.id === a.inst.updateSet.id))
         return {
             refused: true,
-            reason: `Update set "${a.inst.updateSet.name}" (${a.inst.updateSet.id}) is no longer an in-progress set of ${a.inst.app.scope}: pull with updateSet: one of ${a.snap.updateSets.map((s) => `"${s.name}"`).join(', ') || '(none)'}`,
+            reason: `Update set "${a.inst.updateSet.name}" (${a.inst.updateSet.id}) is no longer an in-progress set of ${appLabel(a.inst.app)}: pull with updateSet: one of ${a.snap.updateSets.map((s) => `"${s.name}"`).join(', ') || '(none)'}`,
+        };
+    const recordedSet = a.snap.updateSets.find((s) => s.id === a.inst.updateSet.id);
+    if (recordedSet && setRefusal(recordedSet, a.inst.app))
+        return {
+            refused: true,
+            reason: `${setRefusal(recordedSet, a.inst.app)}: pull with updateSet: one of ${
+                offerableSets(a.snap.updateSets, appKind(a.inst.app))
+                    .map((s) => `"${s.name}"`)
+                    .join(', ') || '(none: create one first)'
+            }`,
         };
     if (a.inst.app.id !== a.snap.portal.app.id)
         return {
             refused: true,
-            reason: `The portal now belongs to ${a.snap.portal.app.scope}, not ${a.inst.app.scope}: pull first`,
+            reason: `The portal now belongs to ${appLabel(a.snap.portal.app)}, not ${appLabel(a.inst.app)}: pull first`,
         };
     if (rep.markers.length)
         return { refused: true, reason: 'Files still have merge conflict markers', markers: rep.markers };
@@ -993,10 +1019,14 @@ async function dryPush(
         dryRun: true,
         dir: a.dir,
         portal: a.inst.portal,
-        app: a.inst.app.scope,
+        app: appLabel(a.inst.app),
+        appId: a.inst.app.id,
+        appKind: appKind(a.inst.app),
         updateSet: a.inst.updateSet.name,
         force,
         nothingToPush: nothing,
+        // The dependency on React Portal the instance plans for the owning app (absent: none planned or not reported).
+        dependency: firstDependency(plans) || undefined,
         planHash: nothing ? undefined : planHash,
         next: nothing
             ? 'Nothing to push.'

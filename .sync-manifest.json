@@ -3,8 +3,8 @@
     "files": {
         "src/create/component-id.ts": {
             "source": "react-portal/src/server/lib/component-id.ts",
-            "sourceSha": "87f6258f524ee4d552ec91805b336bb910fd0d3efbcd1544137249cd6a12c3f4",
-            "copySha": "14a7b243f224c583a8e723d6e21cb3015983ad6dd58a874e7624b84799f5ad43"
+            "sourceSha": "bd158bc4a6405dfb6d38b480c6d5318d84c4000bd7a5eea9921ac15666dfe828",
+            "copySha": "389321928337f93d9a669c3eb9b922bf75a3324f022c12890b1b649f467b4f78"
         },
         "src/discover/discovery-rules.ts": {
             "source": "react-portal/src/server/forge/discovery-rules.ts",

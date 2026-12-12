@@ -1,5 +1,5 @@
 // GENERATED from react-portal/src/server/lib/component-id.ts by TurboForge scripts/sync.mjs — do not edit (edit the source, then run
-// `node scripts/sync.mjs` in the TurboForge workspace). source-sha256: 87f6258f524ee4d552ec91805b336bb910fd0d3efbcd1544137249cd6a12c3f4
+// `node scripts/sync.mjs` in the TurboForge workspace). source-sha256: bd158bc4a6405dfb6d38b480c6d5318d84c4000bd7a5eea9921ac15666dfe828
 /**
  * Component id rules: ONE source for every place that validates or parses a component's
  * `<namespace>/<key>` and its import specifiers (`components:<ns>/<key>`, `utilities:<ns>/<key>`).
@@ -54,7 +54,10 @@ export const RESTRICTED_NAMESPACES: { namespace: string; reason: string }[] = [
     { namespace: 'rp', reason: 'its own short name, kept for its future packs' },
     { namespace: 'react-portal', reason: 'its own name, kept for its future packs' },
     { namespace: REACT_PORTAL_SCOPE, reason: 'its application scope' },
-    { namespace: 'global', reason: "the Global scope, which can't own components" },
+    {
+        namespace: 'global',
+        reason: 'the scope name every global application and plain Global share: both Global kinds pick a namespace of their own',
+    },
 ];
 
 /** The restriction entry of `namespace`, or null when anyone may use it. */
@@ -69,9 +72,12 @@ export function restrictedNamespace(namespace: string): { namespace: string; rea
 
 /**
  * The default namespace for a new component of an application: React Portal's own components go to
- * `app` (its core library); any other application's go to its scope name (`x_saw_crm`), which no other
- * application can hold. A scope the namespace rule can't take falls back to '' (the author picks one).
+ * `app` (its core library); a scoped application's go to its scope name (`x_saw_crm`), which no other
+ * application can hold. Both Global kinds (global applications and plain Global) have no default: they all
+ * share the scope name `global`, so both Global kinds pick a namespace of their own (''). A scope the
+ * namespace rule can't take falls back to '' too (the author picks one).
  * @param scope the owning application's scope name ('' or unknown: React Portal)
+ * @returns the namespace, or '' when the author must pick one
  */
 export function defaultNamespaceFor(scope: string): string {
     const s = String(scope || '')

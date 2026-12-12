@@ -1,3 +1,4 @@
+import { appLabel } from '#src/apps.ts';
 import type { ForgeClient } from '#src/client.ts';
 import type { Analysis } from './status.ts';
 
@@ -201,12 +202,16 @@ export async function captureCoverage(client: ForgeClient, a: Analysis): Promise
     }
     const setName = (id: string) => (sets.get(id) ? sets.get(id)!.name : id);
 
-    // Scope names for the report (React Portal's own rows, third apps).
+    // Owners for the report (React Portal's own rows, third apps), by sys_id: scope names alone are ambiguous (every
+    // global application's is `global`), so the report shows display labels and React Portal is told by its scope.
     const scopes = new Map<string, string>([[appId, a.inst.app.scope]]);
+    const labels = new Map<string, string>([[appId, appLabel(a.inst.app)]]);
     const otherScopes = [...new Set(rows.map((r) => r.scope))].filter((s) => s && !scopes.has(s));
     if (otherScopes.length)
-        for (const s of await readIn(client, 'sys_scope', 'sys_id', otherScopes, ['sys_id', 'scope']))
+        for (const s of await readIn(client, 'sys_scope', 'sys_id', otherScopes, ['sys_id', 'scope', 'name'])) {
             scopes.set(s.sys_id, s.scope);
+            labels.set(s.sys_id, appLabel({ id: s.sys_id, scope: s.scope, name: s.name }));
+        }
 
     const gaps: CaptureLine[] = [];
     const stale: CaptureLine[] = [];
@@ -227,7 +232,7 @@ export async function captureCoverage(client: ForgeClient, a: Analysis): Promise
             if (scope === RP_SCOPE_NAME) counts.reactPortal++;
             else {
                 counts.crossApp++;
-                crossApp.push({ key: r.key, table: r.table, id: r.id, scope });
+                crossApp.push({ key: r.key, table: r.table, id: r.id, scope: labels.get(r.scope) || scope });
             }
             continue;
         }
@@ -262,7 +267,7 @@ export async function captureCoverage(client: ForgeClient, a: Analysis): Promise
     }
     return {
         updateSet: { name: a.inst.updateSet.name, id: setId },
-        app: a.inst.app.scope,
+        app: appLabel(a.inst.app),
         ok: !gaps.length,
         counts,
         gaps: gaps.length ? gaps : undefined,

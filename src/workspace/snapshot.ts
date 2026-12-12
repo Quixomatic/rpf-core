@@ -1,3 +1,4 @@
+import type { AppKind } from '#src/apps.ts';
 import type { ForgeClient } from '#src/client.ts';
 import type { TableSchema } from './normalize.ts';
 
@@ -7,6 +8,9 @@ export interface AppRef {
     id: string;
     scope: string;
     name: string;
+    /** From instances that resolve applications (apps.ts derives it otherwise). */
+    kind?: AppKind;
+    label?: string;
 }
 
 export interface SnapRecord {
@@ -70,7 +74,7 @@ export interface Snapshot {
     records: SnapRecord[];
     theme: { id: string; key: string; scope: string; revision: number; pulled: boolean } | null;
     criteria: { id: string; name: string; unique: boolean }[];
-    updateSets: { id: string; name: string }[];
+    updateSets: { id: string; name: string; isDefault?: boolean; writable?: boolean }[];
     images: SnapImage[];
     components: SnapComponent[];
     refs: Record<string, CompRef>;

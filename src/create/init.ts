@@ -23,8 +23,13 @@ export interface MenuEdit {
 }
 
 export interface InitAnswers {
-    /** The owning application: scope name or sys_id. */
+    /** The owning application: sys_id, `global` (plain Global) or a scope name exactly one application holds. */
     app?: string;
+    /**
+     * The workspace's component namespace (forge.workspace.json `namespace`). Required for global applications and
+     * plain Global, which have no unique scope name; optional otherwise. Local only: never sent to create_portal.
+     */
+    namespace?: string;
     /** An in-progress update set of that app (name or sys_id), or { create: name } for a new one. */
     updateSet?: string | { create: string };
     name?: string;
@@ -87,7 +92,16 @@ export const ANSWERS_SCHEMA = {
     type: 'object',
     additionalProperties: false,
     properties: {
-        app: { type: 'string', description: 'Owning application: scope name or sys_id' },
+        app: {
+            type: 'string',
+            description:
+                'Owning application: sys_id, "global" for plain Global, or a scope name exactly one application holds',
+        },
+        namespace: {
+            type: 'string',
+            maxLength: 40,
+            description: 'Component namespace of the workspace (required for global applications and plain Global)',
+        },
         updateSet: {
             description: 'An in-progress update set (name or sys_id), or { create: "<name>" }',
             oneOf: [

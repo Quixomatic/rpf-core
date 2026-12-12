@@ -1,3 +1,4 @@
+import { portalAppRef } from '#src/apps.ts';
 import { canonicalJson, isTrue, lf, parseJsonField, recordHash, sha256 } from './normalize.ts';
 import type { Snapshot, SnapComponent, SnapRecord } from './snapshot.ts';
 import { cellRendererKey } from './units.ts';
@@ -318,7 +319,8 @@ export function serialize(snap: Snapshot, opts: SerializeOptions): Serialized {
         slug: pf.slug,
         name: pf.name,
         description: pf.description,
-        app: snap.portal.app.scope,
+        // A global application's scope name (`global`) is shared: portal.mjs names it by sys_id (apps.ts).
+        app: portalAppRef(snap.portal.app),
         updateSet: opts.updateSet,
         active: isTrue(pf.active),
         isDefault: isTrue(pf.is_default),

@@ -31,6 +31,15 @@ hr-portal/
   `rpforge rename component:acme/old-card component:acme/new-card` copies the folder to the new key (a create on
   push) and marks the old one `"active": false`.
 
+## The owning application and namespace
+
+`forge.workspace.json` records, per instance, the owning application as `{ id, name, scope, kind }`: `id` is its
+sys_id (`global` for plain Global) and is what rpforge goes by; `kind` is `scoped`, `global-app`, `global` or
+`react-portal` (older workspaces don't have it; rpforge works it out). The top-level `namespace` is the component
+namespace new components of the workspace take: `rpforge init` records it, and global applications and plain Global
+need it, having no unique scope name. Without it, a scoped app's workspace uses its scope name. See "Where portals
+live" in the skill for the update set rule, ES5 server scripts and the dependency on React Portal.
+
 ## Editor types (VS Code)
 
 Every pull (and `rpforge types`, MCP `workspace_types`) writes what an editor's TypeScript service needs to understand
@@ -179,7 +188,8 @@ export default {
 
 ### Fields
 
-- **Portal:** `slug`, `name`, `description`, `app` (owning scope), `updateSet` (where pushes write), `active` (leave
+- **Portal:** `slug`, `name`, `description`, `app` (the owning application: its scope name, a global application's
+  sys_id, or `global` for plain Global), `updateSet` (where pushes write), `active` (leave
   it `false`: publishing happens in Studio), `roles` (comma-separated audience roles; empty = every signed-in user),
   `theme` (a theme key), `layout` (the default layout component), `home` (a page route), `settings`
   (`contentWidth`, `layoutOptions`, …), `nav`, `availableFor` / `notAvailableFor` (user criteria by name).

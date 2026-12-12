@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ForgeClient } from '#src/client.ts';
+import { appKind, appLabel, isGlobalKind, offerableSets, plannedDependency, type AppKind } from '#src/apps.ts';
 
 /**
  * The create_portal dry run for a new portal (`rpf init`, Forge's new-project wizard, `rpf seed`), including the
@@ -30,6 +31,10 @@ export interface PlanApp {
     scope: string;
     name?: string;
     current?: boolean;
+    /** The kind and display label (instances that resolve applications; apps.ts derives them otherwise). */
+    kind?: AppKind;
+    label?: string;
+    reactPortal?: boolean;
 }
 
 /** What the dry run found. */
@@ -67,14 +72,18 @@ export async function dryRunCreatePortal(
     client: ForgeClient,
     o: {
         app: PlanApp;
-        sets: { id: string; isDefault?: boolean }[];
+        sets: { id: string; isDefault?: boolean; writable?: boolean }[];
         setRef: string;
         newSetName: string;
         apps?: PlanApp[];
         body: Record<string, unknown>;
     }
 ): Promise<CreatePlan> {
-    const previewSet = o.setRef || (o.sets.find((s) => s.isDefault) || o.sets[0] || { id: '' }).id;
+    // Global applications and plain Global never write into a Default set: only named sets preview the switch.
+    const kind = appKind(o.app);
+    const usable = offerableSets(o.sets, kind);
+    const previewSet = o.setRef || (usable.find((s) => s.isDefault) || usable[0] || { id: '' }).id;
+    const target = appLabel(o.app);
     const base: Record<string, unknown> = { ...o.body, dryRun: true };
     delete base.updateSet;
     const named = (plan: Record<string, any>) => {
@@ -90,15 +99,16 @@ export async function dryRunCreatePortal(
             app: base.app || o.app.id,
             updateSet: previewSet,
         });
-        const plan = named(dry.plan || {});
+        const plan = withDependency(named(dry.plan || {}), dry);
         return { plan, via: 'set', planHash: String(plan.hash || '') };
     }
-    if (o.app.current) {
+    // A Global kind current without a named set has Global Default current, which writes refuse: no current-app plan.
+    if (o.app.current && !isGlobalKind(kind)) {
         const dry: any = await client.post('/write/create_portal', { ...base, app: base.app || o.app.id });
-        const plan = dry.plan || {};
+        const plan = withDependency(dry.plan || {}, dry);
         if (Array.isArray(plan.warnings))
             plan.warnings.unshift(
-                `Created in ${o.app.name || o.app.scope}, the new update set "${o.newSetName}". Your application picker is switched for this request only and restored at its end.`
+                `Created in ${target}, the new update set "${o.newSetName}". Your application picker is switched for this request only and restored at its end.`
             );
         return { plan, via: 'current-app', planHash: String(plan.hash || '') };
     }
@@ -111,15 +121,16 @@ export async function dryRunCreatePortal(
         const msg = String((e as Error)?.message || e);
         throw Object.assign(
             new Error(
-                `${o.app.scope} has no in-progress update set yet, and the portal can't be previewed in your current application (${msg.split('\n')[0]}). Switch your application picker to ${o.app.name || o.app.scope} (or to any scoped application) and plan again, or create an in-progress update set in ${o.app.scope} first.`
+                `${target} has no ${isGlobalKind(kind) ? 'named ' : ''}in-progress update set yet, and the portal can't be previewed in your current application (${msg.split('\n')[0]}). Switch your application picker to ${target} (or to any scoped application) and plan again, or create an in-progress update set in ${target} first.`
             ),
             { code: 'no_update_set' }
         );
     }
     const plan = dry.plan || {};
     // The dry run ran in the current application: name the target app instead, so the review shows where it lands.
+    // Its dependency entry (if any) is the current app's, not the target's: dropped, the real plan reports it.
+    delete plan.dependency;
     const cur = (o.apps || []).find((a) => a.current);
-    const target = o.app.name || o.app.scope;
     if (cur && cur.name && typeof plan.summary === 'string') plan.summary = plan.summary.split(cur.name).join(target);
     plan.warnings = [
         `Created in ${target}, the new update set "${o.newSetName}". The update set is created first; the portal plan is then made again against it and the create stops if it differs from this one.`,
@@ -128,6 +139,18 @@ export async function dryRunCreatePortal(
     const planHash = LOCAL_PLAN_PREFIX + createsSignature(plan);
     plan.hash = planHash;
     return { plan, via: 'provisional', planHash };
+}
+
+/**
+ * A plan with the dependency on React Portal the instance planned (on the plan, or beside it in the response).
+ * @param plan the instance's plan
+ * @param res the whole dry-run response
+ * @returns the plan, with `dependency` when one was planned
+ */
+function withDependency(plan: Record<string, any>, res: any): Record<string, any> {
+    const dep = plannedDependency(plan) || plannedDependency(res);
+    if (dep) plan.dependency = dep;
+    return plan;
 }
 
 /**
