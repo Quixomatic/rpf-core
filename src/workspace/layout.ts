@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
+import { parsePortalData } from './portal-data.ts';
 
 /**
  * A workspace folder on disk: where named workspaces live, Prettier, reading and writing file trees. Text files
@@ -167,18 +168,22 @@ export function ensureForgeDir(dir: string): string {
 }
 
 /**
- * Load a portal.mjs as data, always the current content. Not through import(): Bun caches modules by path
- * (a query string cache buster is ignored) and data: URLs by a prefix of the URL, so an edited file came back
- * stale. portal.mjs is pure data (one `export default`, no imports), so its expression is evaluated directly.
+ * Loads a portal.mjs as data, always the current content. Never through import() or evaluation: the file is parsed and
+ * only its literals are read (portal-data.ts), so opening a workspace runs nothing from it.
+ * @param file the portal.mjs
+ * @returns the portal definition
+ * @throws PortalDataError (line and column) when the file holds anything but one plain `export default` value
  */
 export async function importPortal(file: string): Promise<any> {
     return importPortalSource(readFileSync(file));
 }
 
+/**
+ * The same for a portal.mjs already read (a git revision, a snapshot).
+ * @param source the file's bytes
+ * @returns the portal definition
+ * @throws PortalDataError as importPortal
+ */
 export async function importPortalSource(source: Uint8Array): Promise<any> {
-    const text = Buffer.from(source).toString('utf8');
-    if (/^\s*import\s/m.test(text)) throw new Error('portal.mjs must be plain data: it may not import anything');
-    const body = text.replace(/^\s*export\s+default\s+/m, 'return ');
-    if (body === text) throw new Error('portal.mjs has no `export default`');
-    return new Function(body)();
+    return parsePortalData(Buffer.from(source).toString('utf8'));
 }
