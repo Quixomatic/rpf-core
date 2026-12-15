@@ -2,10 +2,10 @@ import { appLabel } from '#src/apps.ts';
 import { isComponentManifest } from './manifest.ts';
 import { BASE_MARK } from './layout.ts';
 import { trackedComponents } from './tracked.ts';
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ForgeClient } from '#src/client.ts';
+import { runGit } from '#src/git.ts';
 import { canonicalComponentMeta, canonicalJson, lf, sha256 } from './normalize.ts';
 import { fetchSnapshot, type Snapshot, type SnapRecord } from './snapshot.ts';
 import { serialize, type ManifestRecord, type Serialized } from './serialize.ts';
@@ -14,6 +14,7 @@ import {
     formatFile,
     importPortal,
     importPortalSource,
+    prettierNotice,
     listFiles,
     LOCAL_ONLY,
     MANIFEST,
@@ -165,8 +166,7 @@ export interface GitBase {
 
 /** The commit the manifest was last written in, and the workspace files as they were in it. */
 export function gitBase(dir: string): GitBase | null {
-    const run = (args: string[]) =>
-        spawnSync('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    const run = (args: string[]) => runGit(args, { cwd: dir });
     const top = run(['rev-parse', '--show-toplevel']);
     if (top.status !== 0) return null;
     const root = String(top.stdout).trim();
@@ -178,7 +178,7 @@ export function gitBase(dir: string): GitBase | null {
         commit,
         show(rel: string) {
             const r = run(['show', `${commit}:${prefix ? prefix + '/' : ''}${rel}`]);
-            return r.status === 0 ? (r.stdout as Buffer) : null;
+            return r.status === 0 ? r.stdout : null;
         },
     };
 }
@@ -448,6 +448,8 @@ export async function analyze(
     if (componentWs && inst.app.id !== snap.portal.app.id)
         throw new Error(`${dir} tracks components of ${appLabel(inst.app)}, not ${appLabel(snap.portal.app)}`);
     const notes: string[] = [];
+    const format = await prettierNotice();
+    if (format) notes.push(format);
     const schemaHash = sha256(canonicalJson(snap.schema));
     if (inst.schemaHash && inst.schemaHash !== schemaHash)
         notes.push(

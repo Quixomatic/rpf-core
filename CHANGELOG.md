@@ -3,6 +3,19 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.15 (unreleased)
+
+- **Git runs nothing a project's own settings name.** Every git command rpf makes in a project goes through `git.ts`
+  (new): programs named in the repository's own configuration are replaced by yours, or git's default, for that call.
+  Your global and system git settings, SSH keys and agent, credential helpers and commit signing work as before, and so
+  do a plain `ssh -i <key>` command, the usual credential helpers and Git LFS when set up in one repository. A commit or
+  pull that needs a filter program only the repository names (git-crypt, for example) is refused with what to do. The
+  background check never asks for a password. Needs git 2.26 or later.
+- **Prettier settings are read as data.** Formatting in a workspace takes the plain formats (JSON, YAML, TOML, JSON5,
+  `package.json`) and never runs a script configuration, a configuration loaded by name, or a plugin. A workspace with
+  one is formatted in React Portal's style (or with its other settings, when only plugins were left out), and status,
+  check and push say so once.
+
 ## 1.0.14 (2026-12-15)
 
 - **`portal.mjs` is read as data.** The file was documented as plain data but was evaluated; now it is parsed and only

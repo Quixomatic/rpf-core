@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ForgeClient } from '#src/client.ts';
+import { runGit } from '#src/git.ts';
 import { canonicalJson } from './normalize.ts';
 import { fetchImage } from './snapshot.ts';
 import type { ManifestRecord } from './serialize.ts';
@@ -355,12 +355,9 @@ export function mergeText(
     writeFileSync(files[0], local.replace(/\r\n/g, '\n'), 'utf8');
     writeFileSync(files[1], base.replace(/\r\n/g, '\n'), 'utf8');
     writeFileSync(files[2], instance.replace(/\r\n/g, '\n'), 'utf8');
-    const r = spawnSync('git', ['merge-file', '-p', '-L', 'local', '-L', 'base', '-L', 'instance', ...files], {
-        maxBuffer: 64 * 1024 * 1024,
-        windowsHide: true,
-    });
+    const r = runGit(['merge-file', '-p', '-L', 'local', '-L', 'base', '-L', 'instance', ...files], { cwd: dir });
     rmSync(tmp, { recursive: true, force: true });
-    if (r.status === null || r.status > 127) throw new Error(`git merge-file failed on ${path}: ${String(r.stderr)}`);
+    if (r.status === null || r.status > 127) throw new Error(`git merge-file failed on ${path}: ${r.stderr}`);
     return { text: String(r.stdout), conflicts: r.status };
 }
 

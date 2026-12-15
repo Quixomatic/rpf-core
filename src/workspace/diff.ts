@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ForgeClient } from '#src/client.ts';
+import { runGit } from '#src/git.ts';
 import { diffData } from './compare.ts';
 import { FORGE_DIR } from './layout.ts';
 import { analyze, isBinary, type Analysis, type Entry, type SnapshotSource } from './status.ts';
@@ -34,10 +34,7 @@ export function unifiedDiff(
     const fb = join(tmp, 'b');
     writeFileSync(fa, (a ?? '').replace(/\r\n/g, '\n'), 'utf8');
     writeFileSync(fb, (b ?? '').replace(/\r\n/g, '\n'), 'utf8');
-    const r = spawnSync('git', ['diff', '--no-index', '--no-color', '-U3', fa, fb], {
-        maxBuffer: 64 * 1024 * 1024,
-        windowsHide: true,
-    });
+    const r = runGit(['diff', '--no-index', '--no-color', '-U3', fa, fb], { cwd: dir });
     rmSync(tmp, { recursive: true, force: true });
     const body = String(r.stdout).split('\n');
     const at = body.findIndex((l) => l.startsWith('@@'));

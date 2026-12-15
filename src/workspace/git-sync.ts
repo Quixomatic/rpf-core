@@ -1,6 +1,6 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
+import { runGit, type GitOptions } from '#src/git.ts';
 import { FORGE_DIR, MANIFEST } from './layout.ts';
 
 /**
@@ -41,14 +41,14 @@ export interface GitSync {
 }
 
 /**
- * Runs git in a folder (no shell, bounded time).
+ * Runs git in a folder (no shell, bounded time, nothing from the project's own settings: git.ts).
  * @param cwd the folder
  * @param args the git arguments
- * @param timeoutMs the deadline
+ * @param o the deadline and the rest of runGit's options
  */
-function git(cwd: string, args: string[], timeoutMs = 15_000) {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: timeoutMs });
-    return { ok: r.status === 0, out: String(r.stdout || '').trim(), err: String(r.stderr || r.error || '').trim() };
+function git(cwd: string, args: string[], o: Omit<GitOptions, 'cwd'> = {}) {
+    const r = runGit(args, { cwd, ...o });
+    return { ok: r.status === 0, out: r.stdout.toString('utf8').trim(), err: r.stderr };
 }
 
 /** Non-empty lines of git's output. */
@@ -69,8 +69,9 @@ function inWorkspace(dir: string, paths: string[]): string[] {
  * The workspace's git state against its upstream.
  * @param dirArg the workspace folder
  * @param opts.fetch fetch the upstream's remote first (quiet, no tags), as T3's status refresh does
+ * @param opts.asked the person asked for it: a credential helper may show its sign-in window. Otherwise nothing asks.
  */
-export function gitSync(dirArg: string, opts: { fetch?: boolean } = {}): GitSync {
+export function gitSync(dirArg: string, opts: { fetch?: boolean; asked?: boolean } = {}): GitSync {
     const dir = resolve(dirArg);
     const none = (next: string, extra: Partial<GitSync> = {}): GitSync => ({
         repo: false,
@@ -92,7 +93,10 @@ export function gitSync(dirArg: string, opts: { fetch?: boolean } = {}): GitSync
     let fetchError: string | undefined;
     if (opts.fetch) {
         const remote = upstream.split('/')[0];
-        const f = git(dir, ['fetch', '--quiet', '--no-tags', '--', remote], 30_000);
+        const f = git(dir, ['fetch', '--quiet', '--no-tags', '--', remote], {
+            timeoutMs: 30_000,
+            background: !opts.asked,
+        });
         fetched = f.ok;
         if (!f.ok) fetchError = lines(f.err)[0] || 'git fetch failed';
     }
@@ -169,7 +173,7 @@ function renamesOf(text: string): string {
  */
 export function gitPull(dirArg: string): GitPullResult {
     const dir = resolve(dirArg);
-    const before = gitSync(dir, { fetch: true });
+    const before = gitSync(dir, { fetch: true, asked: true });
     const refuse = (reason: string): GitPullResult => ({
         refused: true,
         reason,
@@ -197,10 +201,10 @@ export function gitPull(dirArg: string): GitPullResult {
             return refuse(
                 `${MANIFEST} holds local renames that aren't committed: commit them, then pull git (the incoming commits change it too)`
             );
-        git(dir, ['checkout', '--', MANIFEST]);
+        git(dir, ['checkout', '--', MANIFEST], { writes: true });
         manifestReplaced = true;
     }
-    const p = git(dir, ['pull', '--ff-only', '--quiet'], 120_000);
+    const p = git(dir, ['pull', '--ff-only', '--quiet'], { timeoutMs: 120_000, writes: true });
     if (!p.ok) {
         // Nothing was pulled: the local manifest goes back as it was.
         if (manifestReplaced && localManifest !== null) writeFileSync(manifestFile, localManifest);

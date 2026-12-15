@@ -5,7 +5,7 @@ import type { ForgeClient } from '#src/client.ts';
 import { canonicalJson, sha256 } from './normalize.ts';
 import type { Snapshot } from './snapshot.ts';
 import { serialize } from './serialize.ts';
-import { FORGE_DIR, importPortal, listFiles, LOCAL_ONLY, MANIFEST } from './layout.ts';
+import { FORGE_DIR, importPortal, listFiles, LOCAL_ONLY, MANIFEST, prettierNotice } from './layout.ts';
 import { instanceKey, isComponentManifest, readManifest, type InstanceState, type Manifest } from './manifest.ts';
 import { decompose, isIgnored, isUnitKey } from './units.ts';
 import { gitSync, type GitSync } from './git-sync.ts';
@@ -247,7 +247,7 @@ export async function behind(
     const instKey = instanceKey(snap.instance);
     const inst = manifest.instances[instKey];
     if (!inst) throw new Error(`${MANIFEST} has no base for ${instKey} (it tracks ${keys.join(', ')}): pull first`);
-    const notes: string[] = [];
+    const notes = [await prettierNotice()].filter(Boolean);
     if (inst.schemaHash && inst.schemaHash !== sha256(canonicalJson(snap.schema)))
         notes.push(
             'The instance field lists changed since the sync (React Portal upgrade?): records may show as changed until the next pull'

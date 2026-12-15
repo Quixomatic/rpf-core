@@ -7,7 +7,7 @@ import type { ForgeClient } from '#src/client.ts';
 import { ForgeError } from '#src/client.ts';
 import { canonicalJson, normalizeFields, sha256 } from './normalize.ts';
 import { fetchImage, type SnapRecord } from './snapshot.ts';
-import { ensureForgeDir, listFiles, LOCAL_ONLY, writeBytes, writeText } from './layout.ts';
+import { ensureForgeDir, listFiles, LOCAL_ONLY, writeBytes, writeText, prettierNotice } from './layout.ts';
 import {
     analyze,
     componentDir,
@@ -1015,6 +1015,7 @@ async function dryPush(
     };
     writeFileSync(planFile(a.dir), JSON.stringify(saved), 'utf8');
 
+    const format = await prettierNotice();
     return {
         dryRun: true,
         dir: a.dir,
@@ -1031,7 +1032,10 @@ async function dryPush(
         next: nothing
             ? 'Nothing to push.'
             : `Review the plan, then workspace_push { workspace, planHash: "${planHash}"${force ? ', force: true' : ''} } to write it.`,
-        chunks: plans.map(chunkSummary),
+        // The formatting notice goes with the first batch's warnings, where every front end shows them.
+        chunks: plans
+            .map(chunkSummary)
+            .map((c, i) => (i || !format ? c : { ...c, warnings: [...((c.warnings as string[]) || []), format] })),
         pushed: b.pushed,
         overwrites: force ? b.overwrites : undefined,
         instanceChangesLeftAlone: b.skipped.length ? b.skipped : undefined,

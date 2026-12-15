@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { parsePortalData } from './portal-data.ts';
+import { prettierChoice, type PrettierChoice } from './prettier-config.ts';
 
 /**
  * A workspace folder on disk: where named workspaces live, Prettier, reading and writing file trees. Text files
@@ -83,14 +84,14 @@ export const REACT_PORTAL_STYLE = {
 };
 
 let prettierMod: any = null;
-let prettierConfig: any = null;
+let prettierConfig: PrettierChoice | null = null;
 
 async function prettier(): Promise<any> {
     if (!prettierMod) prettierMod = await import('prettier');
     if (!prettierConfig)
         prettierConfig = roots.prettierConfigFrom
-            ? (await prettierMod.resolveConfig(roots.prettierConfigFrom)) || {}
-            : { ...REACT_PORTAL_STYLE };
+            ? await prettierChoice(roots.prettierConfigFrom, prettierMod)
+            : { options: null, notice: '' };
     return prettierMod;
 }
 
@@ -99,10 +100,19 @@ export async function prettierVersion(): Promise<string> {
     return (await prettier()).version;
 }
 
+/** What rpf left out of the workspace's Prettier configuration, to tell the person once ('' for nothing). */
+export async function prettierNotice(): Promise<string> {
+    await prettier();
+    return prettierConfig!.notice;
+}
+
 /** Format one generated file the way `npm run format` would (by its extension). */
 export async function formatFile(path: string, content: string): Promise<string> {
     const p = await prettier();
-    return p.format(content, { ...prettierConfig, filepath: join(roots.apps || process.cwd(), path) });
+    return p.format(content, {
+        ...(prettierConfig!.options ?? REACT_PORTAL_STYLE),
+        filepath: join(roots.apps || process.cwd(), path),
+    });
 }
 
 /** True when a and b are the same after the repo's Prettier (false when Prettier can't parse either). */

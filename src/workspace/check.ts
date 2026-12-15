@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import type { ForgeClient } from '#src/client.ts';
-import { formatFile, roots } from './layout.ts';
+import { formatFile, prettierNotice, roots } from './layout.ts';
 import { readDepsIndex, refreshDeps, tscConfigFor, writeLocalTypes, type DepsResult } from './types.ts';
 import { analyze, report, recordOfPath, type Analysis } from './status.ts';
 import { checkComponents, dryRunPush } from './push.ts';
@@ -308,7 +308,7 @@ export async function check(client: ForgeClient, args: CheckArgs): Promise<Recor
 
     // Not a push problem, so not in ok: a component no started plan lists (§3.6, "New component not in the plan").
     const outOfPlan = outOfPlanComponents(a.dir);
-    const warnings = [outOfPlanText(outOfPlan)].filter(Boolean);
+    const warnings = [outOfPlanText(outOfPlan), await prettierNotice()].filter(Boolean);
 
     return {
         dir: a.dir,
