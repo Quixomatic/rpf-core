@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.15 (unreleased)
+## 1.0.15 (2026-12-15)
 
 - **Git runs nothing a project's own settings name.** Every git command rpf makes in a project goes through `git.ts`
   (new): programs named in the repository's own configuration are replaced by yours, or git's default, for that call.
