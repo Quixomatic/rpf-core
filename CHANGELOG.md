@@ -3,6 +3,18 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.14 (unreleased)
+
+- **`portal.mjs` is read as data.** The file was documented as plain data but was evaluated; now it is parsed and only
+  its values are read, so opening a workspace never runs anything from it. Files rpf writes are unchanged. A file with
+  code in it (a function, a variable, a spread, an import) is refused with the line, the column and what isn't allowed.
+  New dependency: `acorn` 8.19.0.
+- **Preview annotations are better protected.** The `rpf dev` page saves none in a read-only browser, and only a person's
+  pace of them otherwise. A saved annotation can't be replaced by another with its id, recent ones are never cleaned up
+  to make room, the order and the clean-up go by when rpf saved them, and the component folder in a record always comes
+  from the workspace. A record saved from the page tells the agent to check with the user; one sent from Forge reads as
+  before.
+
 ## 1.0.13 (2026-12-12)
 
 - **Portals in global applications and plain Global.** `apps.ts` (new) reads an application's kind (`scoped`,

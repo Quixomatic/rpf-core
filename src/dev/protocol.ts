@@ -211,6 +211,8 @@ export interface DevBoot {
     runtime: { onloadV2: boolean; documentTitle: boolean };
     /** rpf holds a UI session (cookies + token): record watch works. 'header' = per-request auth, no AMB. */
     session: 'session' | 'header';
+    /** This browser entered read-only (rpf's agent browser): its writes and annotations are refused. */
+    readOnly: boolean;
     /** URL of the portal utilities sheet for this generation. */
     sheet: string;
     /** Problems to show in the overlay (compile errors, missing components, approximations). */

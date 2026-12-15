@@ -565,8 +565,11 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         return out;
     }
 
-    /** The boot JSON for the page. */
-    function bootJson(): DevBoot {
+    /**
+     * The boot JSON for the page.
+     * @param readOnly whether this browser is read-only (the dock then offers nothing that saves)
+     */
+    function bootJson(readOnly: boolean): DevBoot {
         const components: Record<string, DevComponent> = {};
         for (const [k, v] of meta) components[k] = v;
         return {
@@ -594,6 +597,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
             runtime,
             stage: stageMode ? stageMeta : null,
             session: session.mode,
+            readOnly,
             sheet: `/__rpf/sheet/${gen}/${sheet.rev}.css`,
             problems: problems(),
         };
@@ -800,6 +804,13 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
         });
     }
 
+    /** Whether the request comes from a browser that entered with mode=readonly (the rpf_ro cookie). */
+    const isReadOnlyBrowser = (req: IncomingMessage): boolean =>
+        /(?:^|;\s*)rpf_ro=1(?:;|$)/.test(String(req.headers.cookie || ''));
+
+    /** When the page saved annotations in the last minute (ms), for ANNOTATIONS_PER_MINUTE. */
+    let annotationSaves: number[] = [];
+
     /** Request bodies read ahead by the read-only check, so the handler that runs next still gets them. */
     const bodies = new WeakMap<IncomingMessage, Buffer>();
 
@@ -815,7 +826,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
      * @returns the refusal body, or null when the request may proceed
      */
     async function readOnlyRefusal(req: IncomingMessage, url: URL): Promise<Record<string, unknown> | null> {
-        if (!/(?:^|;\s*)rpf_ro=1(?:;|$)/.test(String(req.headers.cookie || ''))) return null;
+        if (!isReadOnlyBrowser(req)) return null;
         const path = url.pathname;
         const method = String(req.method || 'GET');
         const refuse = (why: string) => ({
@@ -1311,7 +1322,8 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 return send(res, 200, shellHtml(), MIME['.html'], { 'Content-Security-Policy': csp });
             }
             if (stageMode && path.startsWith('/__rpf/stage') && (await stageRoute(req, res, url))) return;
-            if (path === '/__rpf/api/boot') return send(res, 200, JSON.stringify(bootJson()), MIME['.json']);
+            if (path === '/__rpf/api/boot')
+                return send(res, 200, JSON.stringify(bootJson(isReadOnlyBrowser(req))), MIME['.json']);
             if (path === '/__rpf/events') {
                 res.writeHead(200, {
                     'Content-Type': 'text/event-stream',
@@ -1387,8 +1399,22 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                 });
             }
             // Preview annotations from this page without Forge (the dock's Annotate): saved to the workspace's
-            // .forge/annotations/ for `rpf annotations` and the MCP's annotation_read. A local file, no instance write.
+            // .forge/annotations/ for `rpf annotations` and the MCP's annotation_read. A local file, no instance write,
+            // so it's answered here and not by writeRefusal, which would ask the user to approve it as one. A read-only
+            // browser saves nothing, and a page saves at a person's pace.
             if (path === '/__rpf/annotations' && req.method === 'POST') {
+                const refuse = (status: number, error: string) =>
+                    send(res, status, JSON.stringify({ error }), MIME['.json']);
+                if (isReadOnlyBrowser(req))
+                    return refuse(
+                        403,
+                        'annotations are off in the read-only preview. Annotate in your own browser tab or in Forge.'
+                    );
+                const minuteAgo = Date.now() - 60_000;
+                annotationSaves = annotationSaves.filter((t) => t > minuteAgo);
+                if (annotationSaves.length >= ANNOTATIONS_PER_MINUTE)
+                    return refuse(429, 'too many annotations in a minute. Try again shortly.');
+                annotationSaves.push(Date.now());
                 let body: unknown = null;
                 try {
                     body = JSON.parse((await readBody(req)).toString('utf8') || 'null');
@@ -1396,7 +1422,7 @@ export async function startDevServer(o: DevServerOptions): Promise<DevServer> {
                     body = null;
                 }
                 try {
-                    const a = saveAnnotation(o.dir, body);
+                    const a = saveAnnotation(o.dir, body, 'page');
                     o.log(`annotation saved: ${a.id}`);
                     return send(res, 200, JSON.stringify({ id: a.id }), MIME['.json']);
                 } catch (e: any) {
@@ -1514,6 +1540,9 @@ export function closeServer(server: ReturnType<typeof createServer>): Promise<vo
         server.closeIdleConnections();
     });
 }
+
+/** Annotations a page may save per minute: more than anyone writes, far fewer than a script would. */
+const ANNOTATIONS_PER_MINUTE = 20;
 
 /**
  * The page's CSP: everything from this origin; blob: for workers some libraries create; inline styles for the kit;

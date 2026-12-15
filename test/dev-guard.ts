@@ -6,12 +6,14 @@
  *   host's own pages and assets don't;
  * - T3: GraphQL in read-only mode is parsed: batched, aliased, commented and oddly spaced mutations, GET ?query=,
  *   fragments and subscriptions; anything unparsable is refused;
+ * - L4: the page's annotations: refused in a read-only browser without asking for a write approval, saved (and
+ *   limited per minute) in a normal one;
  * - T4: read-only GETs pass only for known reads (xmlhttp.do, sys_action, scripted REST and path tricks refused).
  *
  *   bun run test/dev-guard.ts
  */
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -236,7 +238,19 @@ const env: Record<string, string> = {
     RP_PASSWORD: 'x',
 };
 const config = buildConfig((name) => env[name] || '');
-const dev = await startDevServer({ dir, config, client: new ForgeClient(config), assetsDir, log: () => {} });
+/** The writes the server asked an approval for (none is given: null leaves the refusal in place). */
+const asked: string[] = [];
+const dev = await startDevServer({
+    dir,
+    config,
+    client: new ForgeClient(config),
+    assetsDir,
+    log: () => {},
+    onBrowserWrite: async (w) => {
+        asked.push(w.path);
+        return null;
+    },
+});
 const key = new URL(dev.enterUrl).searchParams.get('k');
 
 /**
@@ -321,6 +335,38 @@ const table = await call(ro, '/api/now/table/incident?sysparm_limit=1');
 ok('T4: read-only Table API GET passes', table.status === 200, table);
 const rwXml = await call(rw, '/xmlhttp.do');
 ok('T4: a normal browser still reaches /xmlhttp.do', rwXml.status === 200, rwXml);
+
+/* ---------------- L4: annotations ---------------- */
+
+/** A page's annotation with an id of its own. */
+const annotation = (i: number) =>
+    JSON.stringify({
+        id: `ann-20261215120000-${i.toString(16).padStart(6, '0')}`,
+        pageUrl: `${dev.url}/x/312987/portal/site/guard`,
+        comment: 'taller',
+        regions: [{ rect: { x: 0, y: 0, width: 10, height: 10 } }],
+    });
+const saved = join(dir, '.forge', 'annotations');
+asked.length = 0;
+const roSave = await call(ro, '/__rpf/annotations', { method: 'POST', body: annotation(0) });
+ok(
+    'L4: a read-only browser saves no annotation, and nobody is asked to approve it',
+    roSave.status === 403 && !existsSync(saved) && asked.length === 0,
+    { roSave, asked }
+);
+ok('L4: the refusal is a sentence the page can show', /read-only preview/.test(JSON.parse(roSave.text).error), roSave);
+const boots = await Promise.all(
+    [ro, rw].map(async (c) => JSON.parse((await call(c, '/__rpf/api/boot')).text).readOnly)
+);
+ok('L4: the page knows whether it is read-only', boots[0] === true && boots[1] === false, boots);
+const statuses: number[] = [];
+for (let i = 1; i <= 21; i++)
+    statuses.push((await call(rw, '/__rpf/annotations', { method: 'POST', body: annotation(i) })).status);
+ok(
+    'L4: a normal browser saves, up to 20 a minute',
+    statuses.slice(0, 20).every((s) => s === 200) && statuses[20] === 429 && readdirSync(saved).length === 20,
+    statuses
+);
 
 await dev.close();
 await stopEsbuild();
