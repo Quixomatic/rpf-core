@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.14 (unreleased)
+## 1.0.14 (2026-12-15)
 
 - **`portal.mjs` is read as data.** The file was documented as plain data but was evaluated; now it is parsed and only
   its values are read, so opening a workspace never runs anything from it. Files rpf writes are unchanged. A file with
