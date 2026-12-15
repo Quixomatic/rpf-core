@@ -1163,6 +1163,7 @@ declare module 'components:calendar' {
  * components:rich-text: a read-only HTML renderer and the allow-list sanitiser behind it (also used
  * by components:rich-text-editor on paste and on output). Generic: no record or field logic.
  * <RichText html={value} />                 sanitised, themed (rp-prose) block
+ * <RichText trustedHtml={clean} />          HTML you already sanitised, shown as it is
  * sanitizeHtml(html, options?)              allow-listed tags/attributes, safe URLs, safe links
  * htmlToText(html) / isHtmlEmpty(html)      plain text (lists, counters) / "nothing to show"
  * findUnsupportedHtml(html)                 formatting the editor's schema would drop
@@ -1202,7 +1203,7 @@ declare module 'components:rich-text' {
     /** The tags and attributes sanitizeHtml would drop (to warn before editing). */
     export function findUnsupportedHtml(html: string): string[];
 
-    /** Read-only rich text: sanitised HTML in the theme's prose styles. Links open safely; images are capped at the container width. <RichText html={value} />                         block <RichText html={value} size="sm" className="…" /> <RichText html={value} sanitize={false} />        only for HTML you already sanitised */
+    /** Read-only rich text: sanitised HTML in the theme's prose styles. Links open safely; images are capped at the container width. <RichText html={value} />                         block <RichText html={value} size="sm" className="…" /> <RichText trustedHtml={clean} />                  shown as it is: only for output of sanitizeHtml(…) */
     export interface RichTextProps extends RpHostAttributes {
         html?: unknown;
         /** @default 'div' */
@@ -1210,8 +1211,8 @@ declare module 'components:rich-text' {
         /** @default 'default' */
         size?: string;
         className?: string;
-        /** @default true */
-        sanitize?: boolean;
+        /** HTML you already sanitized with sanitizeHtml(…), shown as it is. Use `html` for everything else. */
+        trustedHtml?: string;
         sanitizeOptions?: unknown;
     }
     export function RichText(props: RichTextProps): ReactElement;
