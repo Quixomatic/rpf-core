@@ -3,6 +3,12 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
+## 1.0.16 (unreleased)
+
+- **Plan builds after the first send one phase.** `implementPrompt` takes the phase's section: a resumed or continued
+  build carries its head line, the plan path and that phase's section instead of the whole plan again. New
+  `phaseSection` and `allPhasesDone` in `plans.ts`.
+
 ## 1.0.15 (2026-12-15)
 
 - **Git runs nothing a project's own settings name.** Every git command rpf makes in a project goes through `git.ts`

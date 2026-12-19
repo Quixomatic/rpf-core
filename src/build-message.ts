@@ -35,14 +35,27 @@ const HEAD_RE = /^(PLEASE IMPLEMENT|RESUME BUILDING|CONTINUE WITH) (?:PHASE (\S+
 /**
  * The message that builds a plan or one of its phases: a first line that names the kind, the phase and the file (for
  * example `PLEASE IMPLEMENT PHASE 1 OF THIS PLAN (.plans/hr-portal.md):`), a `Note:` line, an empty line and the plan.
+ * The whole plan goes once, with the first build: a later build of one phase (`again`, `continue`) carries only that
+ * phase's section and the path when `section` is given, since a plan resent every phase filled the context with copies
+ * of itself.
  * @param path the plan's project-relative path
  * @param content the plan file
  * @param phase the phase to build (absent: the whole plan, for a plan without phases)
  * @param kind why it is sent (default: the first build after an approval)
+ * @param section the phase's section of the plan (plans.ts phaseSection; null or absent: the whole plan)
  */
-export function implementPrompt(path: string, content: string, phase?: string, kind: BuildKind = 'first'): string {
+export function implementPrompt(
+    path: string,
+    content: string,
+    phase?: string,
+    kind: BuildKind = 'first',
+    section?: string | null
+): string {
     const head = `${HEADS[kind]} ${phase ? `PHASE ${phase} OF ` : ''}THIS PLAN (${path}):`;
-    return `${head}\nNote: ${ORIGINS[kind]} ${NO_PUSH}\n\n${String(content || '').trimEnd()}`;
+    const note = `\nNote: ${ORIGINS[kind]} ${NO_PUSH}`;
+    if (kind !== 'first' && phase && section)
+        return `${head}${note}\n\nPhase ${phase}'s section of ${path} (the whole plan is in that file):\n\n${section}`;
+    return `${head}${note}\n\n${String(content || '').trimEnd()}`;
 }
 
 /** A build message, read back. */

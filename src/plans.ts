@@ -1158,6 +1158,36 @@ export function phaseDone(p: PlanPhase): boolean {
 }
 
 /**
+ * Whether every phase of a plan is done (false for a plan without phases: it builds as a whole).
+ * @param plan the parsed plan
+ */
+export function allPhasesDone(plan: ParsedPlan): boolean {
+    return plan.phases.length > 0 && plan.phases.every((p) => phaseDone(p));
+}
+
+/**
+ * A phase's section of a plan: its `### Phase <id>` heading and the lines up to the next heading of level 1-3.
+ * @param content the plan file
+ * @param phase the phase id
+ * @returns the section, or null when the plan has no such phase
+ */
+export function phaseSection(content: string, phase: string): string | null {
+    const lines = String(content || '').split(/\r?\n/);
+    const p = parsePlan(content).phases.find((x) => x.id === phase);
+    if (!p || p.line < 1) return null;
+    let end = lines.length;
+    for (let i = p.line; i < lines.length; i++)
+        if (/^#{1,3}\s/.test(lines[i]!)) {
+            end = i;
+            break;
+        }
+    return lines
+        .slice(p.line - 1, end)
+        .join('\n')
+        .trimEnd();
+}
+
+/**
  * The phase a build resumes at: the given phase while it has open items, otherwise the first unfinished phase after
  * it, otherwise the first unfinished one anywhere (null when every phase is done). A phase pointer left on a finished
  * phase (a build that stopped after ticking it) must not send that phase again.

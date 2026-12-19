@@ -8,6 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+    allPhasesDone,
+    phaseSection,
     PLAN_MARKER,
     checkGate,
     checkPlan,
@@ -274,6 +276,49 @@ ok(
     ok('parseBuildMessage: a message without a note (older chats)', old?.note === '' && old.plan === '# A\n', old);
     ok('parseBuildMessage: other text', parseBuildMessage('Please implement this plan (.plans/a.md):\nX') === null);
     ok('parseBuildMessage: only the first line counts', parseBuildMessage('Hi\n' + heads[0] + '\nX') === null);
+}
+
+// R8: after the first build, a phase's build carries only its section; a plan with every phase ticked is done.
+{
+    const plan = [
+        '<!-- forge-plan -->',
+        '# HR',
+        '',
+        '## Phases',
+        '### Phase 1: Shell',
+        '- [x] P1.1 Layout',
+        '### Phase 2: Pages',
+        '- [ ] P2.1 Cases list',
+        '> note: started',
+        '## Parity checklist',
+        '- [ ] C1 [ref: x @1440] look',
+    ].join('\n');
+    ok(
+        'phaseSection: the heading and its lines, up to the next heading',
+        phaseSection(plan, '2') === '### Phase 2: Pages\n- [ ] P2.1 Cases list\n> note: started',
+        phaseSection(plan, '2')
+    );
+    ok('phaseSection: an unknown phase is null', phaseSection(plan, '9') === null);
+    const later = implementPrompt('.plans/hr.md', plan, '2', 'continue', phaseSection(plan, '2'));
+    ok(
+        'implementPrompt: continue sends the head, the note and the phase section only',
+        later.startsWith('CONTINUE WITH PHASE 2 OF THIS PLAN (.plans/hr.md):\nNote:') &&
+            later.includes("Phase 2's section of .plans/hr.md (the whole plan is in that file):") &&
+            later.endsWith('> note: started') &&
+            !later.includes('Phase 1: Shell') &&
+            parseBuildMessage(later)?.phase === '2',
+        later
+    );
+    ok(
+        'implementPrompt: the first build still sends the whole plan',
+        implementPrompt('.plans/hr.md', plan, '2', 'first', phaseSection(plan, '2')).includes('### Phase 1: Shell')
+    );
+    ok(
+        'allPhasesDone: only when every phase is ticked',
+        !allPhasesDone(parsePlan(plan)) &&
+            allPhasesDone(parsePlan(plan.replace('- [ ] P2.1', '- [x] P2.1'))) &&
+            !allPhasesDone(parsePlan('<!-- forge-plan -->\n# X\n'))
+    );
 }
 
 // The phase a build resumes at (B9 run A: the card offered the finished phase 2 again).
