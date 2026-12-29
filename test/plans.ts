@@ -29,6 +29,8 @@ import {
     planSlug,
     planTitle,
     progressOnly,
+    planRevision,
+    revisionLabel,
     queryKey,
     type QueryCheck,
     withPlanMarker,
@@ -228,6 +230,53 @@ const ticked = GOOD.replace('- [ ] P1.1', '- [x] P1.1').replace(
     '- [x] P1.2 Home page\n\n> notes: the rail is 56px, matching the reference'
 );
 ok('progressOnly: ticks and > notes are progress', progressOnly(GOOD, ticked));
+// A revision against the approved copy: which phases, and the lines (progress aside).
+ok('planRevision: ticks and > notes are no revision', planRevision(GOOD, ticked) === null);
+{
+    const revised = GOOD.replace('- [ ] P1.2 Home page', '- [x] P1.2 Home page with tiles').replace(
+        '- [ ] P2.1 Cases list',
+        '- [ ] P2.1 Cases list\n### Phase 3: Profile\n- [ ] P3.1 Profile form'
+    );
+    const r = planRevision(GOOD, revised);
+    ok(
+        'planRevision: a changed item and a new phase name their phases, and nothing outside changed',
+        !!r && r.changed.join() === '1' && r.added.join() === '3' && !r.removed.length && !r.other,
+        r
+    );
+    ok(
+        'planRevision: the lines show the old item removed and the new ones added, ticks aside',
+        !!r &&
+            r.lines.some((l) => l.kind === '-' && l.text === '- [ ] P1.2 Home page') &&
+            r.lines.some((l) => l.kind === '+' && l.text === '- [ ] P1.2 Home page with tiles') &&
+            r.lines.some((l) => l.kind === '+' && l.text === '### Phase 3: Profile') &&
+            !r.lines.some((l) => l.text.includes('P1.1')),
+        r?.lines
+    );
+    ok(
+        'planRevision: a changed line reads old, then new',
+        !!r &&
+            r.lines.findIndex((l) => l.text === '- [ ] P1.2 Home page') + 1 ===
+                r.lines.findIndex((l) => l.text === '- [ ] P1.2 Home page with tiles'),
+        r?.lines
+    );
+    ok(
+        'revisionLabel: names the phases',
+        !!r && revisionLabel(r) === 'new phase 3; changed phase 1',
+        r && revisionLabel(r)
+    );
+    const crlf = planRevision(GOOD.replace(/\n/g, '\r\n'), GOOD.replace('An HR portal.', 'An HR portal for staff.'));
+    ok(
+        'planRevision: a summary change is outside the phases (CRLF approved copy)',
+        !!crlf && crlf.other && !crlf.changed.length && revisionLabel(crlf) === 'changes outside the phases',
+        crlf
+    );
+    const gone = planRevision(GOOD, GOOD.replace('### Phase 2: Cases\n- [ ] P2.1 Cases list\n', ''));
+    ok(
+        'planRevision: a removed phase',
+        !!gone && gone.removed.join() === '2' && /removed phase 2/.test(revisionLabel(gone)),
+        gone
+    );
+}
 ok('progressOnly: a changed item text is not', !progressOnly(GOOD, GOOD.replace('Home page', 'Home page with tiles')));
 ok(
     'progressOnly: a new item is not',

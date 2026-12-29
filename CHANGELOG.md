@@ -12,6 +12,9 @@ every release round gives all of them the same version.
 - **Plan builds after the first send one phase.** `implementPrompt` takes the phase's section: a resumed or continued
   build carries its head line, the plan path and that phase's section instead of the whole plan again. New
   `phaseSection` and `allPhasesDone` in `plans.ts`.
+- **What a revised plan changed.** New `planRevision` compares an approved plan with its current text, progress aside:
+  the new, changed and removed phases, whether anything outside the phases changed, and the added and removed lines.
+  `revisionLabel` says it in one line ("new phase 3; changed phase 1").
 
 ## 1.0.15 (2026-12-15)
 

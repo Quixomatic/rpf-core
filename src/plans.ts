@@ -299,6 +299,103 @@ export function progressOnly(approved: string, current: string): boolean {
     return withoutProgress(approved) === withoutProgress(current);
 }
 
+/** What a revision of an approved plan changes against the approved copy, progress aside. */
+export interface PlanRevision {
+    /** Phases the approved plan didn't have. */
+    added: string[];
+    /** Phases whose title or items changed (their text or scope; ticks and `>` notes don't count). */
+    changed: string[];
+    /** Phases the approved plan had and this one doesn't. */
+    removed: string[];
+    /** Parts outside the phases changed (the summary, the pages, notes). */
+    other: boolean;
+    /** The lines that differ, progress aside: `+` new, `-` gone (at most 80). */
+    lines: { kind: '+' | '-'; text: string }[];
+}
+
+/**
+ * A phase's text with its progress taken out, for comparing an approved phase with its current one.
+ * @param p the phase
+ */
+function phaseText(p: PlanPhase): string {
+    return [p.title.trim(), ...p.items.map((i) => i.text.trim())].join('\n');
+}
+
+/**
+ * The lines that differ between two texts (a longest-common-subsequence diff; plans are short enough to compare in
+ * full).
+ * @param a the approved lines
+ * @param b the current lines
+ * @returns the removed and added lines, in order
+ */
+function diffLines(a: string[], b: string[]): { kind: '+' | '-'; text: string }[] {
+    const n = a.length;
+    const m = b.length;
+    const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--)
+        for (let j = m - 1; j >= 0; j--)
+            lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+    const out: { kind: '+' | '-'; text: string }[] = [];
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+        if (i < n && j < m && a[i] === b[j]) {
+            i++;
+            j++;
+        } else if (i < n && (j >= m || lcs[i + 1]![j]! >= lcs[i]![j + 1]!)) out.push({ kind: '-', text: a[i++]! });
+        // On a tie the removed line goes first, so a changed line reads old, then new.
+        else out.push({ kind: '+', text: b[j++]! });
+    }
+    return out;
+}
+
+/**
+ * What changed in an approved plan beyond progress: ticking or unticking items and `>` note lines keep the approval
+ * (progressOnly); a new phase, new items, or changed item text or scope need it again.
+ * @param approved the text that was approved
+ * @param current the file now
+ * @returns the revision, or null when only progress changed
+ */
+export function planRevision(approved: string, current: string): PlanRevision | null {
+    if (progressOnly(approved, current)) return null;
+    const lf = (t: string) => String(t || '').replace(/\r\n/g, '\n');
+    const a = parsePlan(lf(approved));
+    const b = parsePlan(lf(current));
+    const before = new Map(a.phases.map((p) => [p.id, p]));
+    const after = new Map(b.phases.map((p) => [p.id, p]));
+    const added = b.phases.filter((p) => !before.has(p.id)).map((p) => p.id);
+    const removed = a.phases.filter((p) => !after.has(p.id)).map((p) => p.id);
+    const changed = b.phases
+        .filter((p) => before.has(p.id) && phaseText(before.get(p.id)!) !== phaseText(p))
+        .map((p) => p.id);
+    /** The text with every phase section taken out, progress aside. */
+    const outside = (text: string, plan: ParsedPlan) => {
+        let t = lf(text);
+        for (const p of plan.phases) {
+            const section = phaseSection(t, p.id);
+            if (section) t = t.replace(section, '');
+        }
+        return withoutProgress(t);
+    };
+    const other = outside(approved, a) !== outside(current, b);
+    const lines = diffLines(withoutProgress(approved).split('\n'), withoutProgress(current).split('\n')).slice(0, 80);
+    return { added, changed, removed, other, lines };
+}
+
+/**
+ * A revision in one line: "new phase 7; changed phase 3".
+ * @param r the revision
+ */
+export function revisionLabel(r: PlanRevision): string {
+    const parts = [
+        r.added.length ? `new phase${r.added.length > 1 ? 's' : ''} ${r.added.join(', ')}` : '',
+        r.changed.length ? `changed phase${r.changed.length > 1 ? 's' : ''} ${r.changed.join(', ')}` : '',
+        r.removed.length ? `removed phase${r.removed.length > 1 ? 's' : ''} ${r.removed.join(', ')}` : '',
+        r.other ? 'changes outside the phases' : '',
+    ].filter(Boolean);
+    return parts.join('; ') || 'changed text';
+}
+
 /**
  * The cells of a Markdown table row (`| a | b |`), with `\|` kept as a literal bar.
  * @param line the row
