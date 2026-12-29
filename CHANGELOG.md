@@ -3,7 +3,7 @@
 All notable changes to @quixomatic/rpf-core. The public rpf packages are released in lockstep:
 every release round gives all of them the same version.
 
-## 1.0.16 (unreleased)
+## 1.0.16 (2026-12-29)
 
 - **Browser sign-in can't be cancelled or crashed by another page.** While `rpf auth login` (or Forge) waits for the
   instance to send the browser back, only the redirect that carries this sign-in's own state counts. Any other request
