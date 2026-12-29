@@ -162,7 +162,8 @@ const PAGE = (title: string, body: string) =>
     `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font:16px system-ui;margin:3rem"><h1>${title}</h1><p>${body}</p></body>`;
 
 /**
- * Wait for the browser to come back to the loopback redirect with ?code&state. One request is answered, then
+ * Wait for the browser to come back to the loopback redirect with ?code&state. Requests without this sign-in's
+ * state are answered and ignored; the first one with it ends the wait (signed in, or the instance's error), then
  * the server stops. Listens on 127.0.0.1 (and ::1 when the redirect says localhost). `ready` settles once the
  * port is bound (and rejects with port_busy when it can't be).
  */
@@ -188,8 +189,21 @@ export function waitForCode(
         fail = rej;
     });
     const html = (status: number, title: string, body: string) => ({ status, body: PAGE(title, body) });
+    /**
+     * The answer to one request on the loopback port. Only a request on the redirect path that carries this sign-in's
+     * state counts: the state is a secret only the instance's redirect knows, so anything else (another page, a
+     * stale tab, a probe) is answered and ignored, and the wait goes on until the real redirect or the timeout.
+     * @param url the request's URL
+     * @returns the status and page to send
+     */
     const answer = (url: URL): { status: number; body: string } => {
         if (url.pathname !== r.pathname) return { status: 404, body: 'Not found' };
+        if (url.searchParams.get('state') !== state)
+            return html(
+                400,
+                'Not this sign-in',
+                `This page isn't the sign-in ${appName} is waiting for. You can close it.`
+            );
         const err = url.searchParams.get('error');
         if (err) {
             fail(
@@ -201,12 +215,27 @@ export function waitForCode(
             );
             return html(400, 'Sign-in failed', `${appName} was not signed in. See the terminal.`);
         }
-        if (url.searchParams.get('state') !== state) {
-            fail(new ForgeError(400, 'oauth_state', 'The state parameter did not match (a stale or foreign redirect)'));
-            return html(400, 'Sign-in failed', 'State mismatch. Run the login again.');
+        const code = url.searchParams.get('code');
+        if (!code) {
+            fail(new ForgeError(400, 'oauth_no_code', 'The instance came back without an authorization code'));
+            return html(400, 'Sign-in failed', `${appName} was not signed in. See the terminal.`);
         }
-        settle(url.searchParams.get('code') || '');
+        settle(code);
         return html(200, `${appName} is signed in`, 'You can close this tab.');
+    };
+    /**
+     * The request's URL, or null for a target that isn't a plain path (`//`, an absolute form, junk). Parsed against
+     * a fixed origin so the Host header and a scheme-relative target can't change what is read, or throw.
+     * @param target the request target as the client sent it
+     * @returns the parsed URL, or null
+     */
+    const parse = (target: string | undefined): URL | null => {
+        if (!target || target[0] !== '/') return null;
+        try {
+            return new URL(`http://loopback${target}`);
+        } catch {
+            return null;
+        }
     };
     const hosts = r.hostname === 'localhost' ? ['127.0.0.1', '::1'] : [r.hostname.replace(/^\[|\]$/g, '')];
     let why = '';
@@ -214,10 +243,18 @@ export function waitForCode(
         (hostname) =>
             new Promise<void>((bound) => {
                 const server = createServer((req, res) => {
-                    const a = answer(new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`));
-                    res.writeHead(a.status, { 'Content-Type': a.status === 404 ? 'text/plain' : 'text/html' });
-                    res.end(a.body);
+                    // Never throws: one odd request must not end the process that waits (Forge's server, for one).
+                    try {
+                        const url = parse(req.url);
+                        const a = url ? answer(url) : { status: 404, body: 'Not found' };
+                        res.writeHead(a.status, { 'Content-Type': a.status === 404 ? 'text/plain' : 'text/html' });
+                        res.end(a.body);
+                    } catch {
+                        res.destroy();
+                    }
                 });
+                // A malformed request is the client's problem, never the waiting process's.
+                server.on('clientError', (_e, socket) => socket.destroy());
                 server.once('error', (e) => {
                     why = (e as Error).message;
                     bound();

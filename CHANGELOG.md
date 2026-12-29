@@ -5,6 +5,10 @@ every release round gives all of them the same version.
 
 ## 1.0.16 (unreleased)
 
+- **Browser sign-in can't be cancelled or crashed by another page.** While `rpf auth login` (or Forge) waits for the
+  instance to send the browser back, only the redirect that carries this sign-in's own state counts. Any other request
+  to the sign-in port is answered and ignored, and the wait goes on until the real redirect or the timeout. Unusual
+  request paths no longer end the waiting process.
 - **Plan builds after the first send one phase.** `implementPrompt` takes the phase's section: a resumed or continued
   build carries its head line, the plan path and that phase's section instead of the whole plan again. New
   `phaseSection` and `allPhasesDone` in `plans.ts`.
